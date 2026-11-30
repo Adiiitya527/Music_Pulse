@@ -54,7 +54,10 @@ export interface BandSpec {
 export interface OnsetParams {
   /**
    * γ in log(1 + γ·|X|), applied *after* level normalisation (see targetRms). The log regime
-   * starts where γ·|X| ≈ 1, so γ = 100 puts it 40 dB below a full-scale sine at the target level.
+   * starts where γ·|X| ≈ 1, so γ = 300 puts it ~50 dB below a full-scale sine, i.e. ~30 dB below
+   * the song's average level (targetRms). Rock sections differ by ~15–20 dB, so quiet verses still
+   * sit in the log regime (flux depends on ratios, not level), while a noise floor more than 30 dB
+   * down stays in the linear regime and is suppressed. (γ = 100 lost the snares in quiet verses.)
    */
   gamma: number
   /**
@@ -72,13 +75,13 @@ export interface OnsetParams {
 }
 
 export const DEFAULT_ONSET: OnsetParams = {
-  gamma: 100,
+  gamma: 300,
   targetRms: 0.1,
   bands: [
     // The low band has only ~5 bins, so its mean flux is noisier (spread ∝ 1/√bins) and needs a bigger δ.
-    { name: 'low', loHz: 40, hiHz: 150, delta: 0.7, timeOffsetSec: 0.0065 },
-    { name: 'mid', loHz: 150, hiHz: 2500, delta: 0.2, timeOffsetSec: 0.0025 },
-    { name: 'high', loHz: 5000, hiHz: 12000, delta: 0.2, timeOffsetSec: 0.0025 },
+    { name: 'low', loHz: 40, hiHz: 150, delta: 0.5, timeOffsetSec: 0.0078 },
+    { name: 'mid', loHz: 150, hiHz: 2500, delta: 0.2, timeOffsetSec: 0.0038 },
+    { name: 'high', loHz: 5000, hiHz: 12000, delta: 0.2, timeOffsetSec: 0.0034 },
   ],
   lambda: 1.0,
   medianHalfWindowSec: 0.15,
@@ -131,21 +134,48 @@ export function levelGain(signal: Float32Array, targetRms: number): number {
 }
 
 /**
- * Computes the per-band flux envelopes from the signal. Streams the STFT, so memory is
- * O(frames × bands) and not O(frames × bins).
+ * Edges of the coarse "timbre" bands used for section detection: 8 bands, log-spaced from
+ * 40 Hz to 16 kHz (each about 1.1 octaves wide). Log spacing matches how we hear pitch: an
+ * octave at the bottom matters as much as an octave at the top.
  */
-export function computeBandFlux(
+export const ENERGY_BAND_EDGES_HZ = [40, 85, 179, 379, 800, 1693, 3580, 7570, 16000]
+
+export interface FrameData {
+  /** Per onset band: spectral flux F_b[t]. */
+  flux: Float32Array[]
+  /**
+   * Per energy band (ENERGY_BAND_EDGES_HZ): log10 of the mean power per bin, after level
+   * normalisation. Used for section detection.
+   */
+  energy: Float32Array[]
+}
+
+/**
+ * Computes everything we need per STFT frame in a single pass: onset-band flux and coarse band
+ * energies. Streams the STFT, so memory is O(frames × bands) and not O(frames × bins).
+ */
+export function computeFrameData(
   signal: Float32Array,
   sampleRate: number,
   stftParams: StftParams,
   params: OnsetParams,
   onProgress?: (fraction: number) => void,
-): Float32Array[] {
+): FrameData {
   const { frameSize, hopSize } = stftParams
   const numFrames = frameCount(signal.length, hopSize)
   const bins = frameSize / 2 + 1
   const ranges = params.bands.map((b) => bandBins(b.loHz, b.hiHz, frameSize, sampleRate))
   const flux = params.bands.map(() => new Float32Array(numFrames))
+  // Energy bands above Nyquist (e.g. 7.5–16 kHz at a 22 kHz sample rate) are clipped by bandBins.
+  const energyRanges: [number, number][] = []
+  for (let i = 0; i + 1 < ENERGY_BAND_EDGES_HZ.length; i++) {
+    const lo = ENERGY_BAND_EDGES_HZ[i]!
+    if ((lo * frameSize) / sampleRate >= frameSize / 2) break
+    energyRanges.push(bandBins(lo, ENERGY_BAND_EDGES_HZ[i + 1]!, frameSize, sampleRate))
+  }
+  const energy = energyRanges.map(() => new Float32Array(numFrames))
+  const gain = levelGain(signal, params.targetRms)
+  const gainSq = gain * gain
   const minBin = Math.min(...ranges.map((r) => r[0]))
   const maxBin = Math.max(...ranges.map((r) => r[1]))
   let prev = new Float32Array(bins)
@@ -153,7 +183,7 @@ export function computeBandFlux(
   // Level normalisation folded into γ: log(1 + γ·|g·X|) = log(1 + (γ·g)·|X|), so we never
   // have to copy and scale the (possibly 50 MB) signal. Gain is capped so near-silence
   // isn't amplified into a noise festival.
-  const gamma = params.gamma * levelGain(signal, params.targetRms)
+  const gamma = params.gamma * gain
 
   // Frames t ≤ N/(2·hop) overlap the zero padding before the signal starts, so they look
   // artificially quiet. The rise out of that padding is an artefact, not an onset, so those
@@ -178,13 +208,31 @@ export function computeBandFlux(
         flux[b]![t] = sum / (hi - lo + 1)
       }
     }
+    for (let e = 0; e < energyRanges.length; e++) {
+      const [lo, hi] = energyRanges[e]!
+      let p = 0
+      for (let k = lo; k <= hi; k++) p += mag[k] * mag[k]
+      // 1e-10 floor = −100 dB, so digital silence gives a finite value.
+      energy[e]![t] = Math.log10(1e-10 + (gainSq * p) / (hi - lo + 1))
+    }
     const tmp = prev
     prev = cur
     cur = tmp
     if (onProgress && t % progressEvery === 0) onProgress(t / numFrames)
   })
   onProgress?.(1)
-  return flux
+  return { flux, energy }
+}
+
+/** Just the onset-band flux (see computeFrameData). */
+export function computeBandFlux(
+  signal: Float32Array,
+  sampleRate: number,
+  stftParams: StftParams,
+  params: OnsetParams,
+  onProgress?: (fraction: number) => void,
+): Float32Array[] {
+  return computeFrameData(signal, sampleRate, stftParams, params, onProgress).flux
 }
 
 /** Moving median over [t − half, t + half] (clipped at the edges), λ-scaled plus δ. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bandBins, DEFAULT_ONSET, detectOnsets, pickPeaks } from '../../src/analysis/onset.ts'
 import { DEFAULT_STFT } from '../../src/analysis/stft.ts'
-import { addNoise, clickTrack, mulberry32, sine } from '../helpers/signals.ts'
+import { addNoise, clickTrack, mulberry32, sine, syntheticSong } from '../helpers/signals.ts'
 
 const SR = 44100
 const HOP_SEC = DEFAULT_STFT.hopSize / SR
@@ -97,5 +97,23 @@ describe('onset helpers', () => {
     const r = detectOnsets(new Float32Array(SR), SR, DEFAULT_STFT, DEFAULT_ONSET)
     expect(r.frameDuration).toBeCloseTo(HOP_SEC, 12)
     expect(r.bands.map((b) => b.name)).toEqual(['low', 'mid', 'high'])
+  })
+})
+
+describe('onset detection: quiet sections of a loud song', () => {
+  it('keeps the snares of a verse ~14 dB quieter than the chorus (γ must reach the quiet parts)', () => {
+    const bpm = 138
+    const partSec = 16
+    const { signal, beatTimes } = syntheticSong({ parts: ['verse', 'chorus', 'verse'], partSec, bpm, sampleRate: SR })
+    const result = detectOnsets(signal, SR, DEFAULT_STFT, DEFAULT_ONSET)
+    // Each part restarts its drum loop on a kick, so snares are the odd beats *within* a part.
+    const verseSnares = [0, 2].flatMap((p) =>
+      beatTimes.filter((t) => t >= p * partSec && t < (p + 1) * partSec).filter((_, j) => j % 2 === 1),
+    )
+    for (const name of ['mid', 'high'] as const) {
+      const times = Array.from(result.bands.find((b) => b.name === name)!.times)
+      const hits = verseSnares.filter((s) => times.some((t) => Math.abs(t - s) <= 0.02)).length
+      expect(hits / verseSnares.length, `${name} verse snares found`).toBeGreaterThanOrEqual(0.9)
+    }
   })
 })
