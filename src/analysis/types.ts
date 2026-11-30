@@ -1,5 +1,4 @@
-import type { OnsetParams, OnsetResult } from './onset.ts'
-import type { StftParams } from './stft.ts'
+import type { AnalysisParams, AnalysisResult } from './pipeline.ts'
 
 /** main thread → worker */
 export interface AnalyzeRequest {
@@ -7,12 +6,11 @@ export interface AnalyzeRequest {
   /** Mono samples. Transferred, not copied: the main thread loses access after posting. */
   samples: Float32Array
   sampleRate: number
-  stft: StftParams
-  onset: OnsetParams
+  params: AnalysisParams
 }
 
 /** worker → main thread */
 export type AnalyzeResponse =
   | { type: 'progress'; stage: string; fraction: number }
-  | { type: 'done'; onsets: OnsetResult; elapsedMs: number }
+  | { type: 'done'; result: AnalysisResult; elapsedMs: number }
   | { type: 'error'; message: string }

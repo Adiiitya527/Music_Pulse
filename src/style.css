@@ -299,3 +299,42 @@ input[type='checkbox'] {
     grid-template-columns: 1fr;
   }
 }
+
+/* Sections (Milestone 2) */
+.sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sections:empty {
+  display: none;
+}
+.section-chip {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--sec);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.section-chip:hover,
+.section-chip:focus-visible {
+  background: var(--panel-2);
+  outline: none;
+}
+.section-chip strong {
+  color: var(--sec);
+}
+.card-note {
+  margin: 0;
+}
+.stats strong {
+  color: var(--text);
+}

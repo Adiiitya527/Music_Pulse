@@ -5,15 +5,27 @@
  * Main view: one row per band. The window follows the playhead (playhead sits at 30% from the
  * left so you can see what's coming). Mouse wheel zooms; click to seek.
  * Overview: max flux per pixel column for each band over the whole song; click/drag to seek.
+ *
+ * Rhythm layer (Milestone 2): faint beat lines across every row, and sections as tinted
+ * backgrounds with their label (★ = high energy) on the plot and as a strip on the overview.
  */
+import type { Section } from '../analysis/sections.ts'
 
 export interface DebugBand {
   name: string
   label: string
   color: string
   flux: Float32Array
-  threshold: Float32Array
+  /** Omitted for rows without a threshold (the beat-envelope row). */
+  threshold?: Float32Array
+  /** Marker times: onsets for band rows, beats for the envelope row. */
   times: Float32Array
+}
+
+/** One colour per section label (A, B, C …), cycling. */
+const SECTION_COLORS = ['#7aa2ff', '#ff7ab8', '#7affc4', '#ffd27a', '#c38bff', '#7ae8ff']
+export function sectionColor(label: string): string {
+  return SECTION_COLORS[(label.charCodeAt(0) - 65) % SECTION_COLORS.length] ?? '#888'
 }
 
 const PLAYHEAD_POS = 0.3
@@ -29,6 +41,8 @@ export class DebugView {
   private duration = 0
   private overviewImage: HTMLCanvasElement | null = null
   private lastPlayhead = 0
+  private beats: Float32Array = new Float32Array(0)
+  private sections: Section[] = []
   viewSeconds = 6
   onSeek: ((t: number) => void) | null = null
 
@@ -78,11 +92,18 @@ export class DebugView {
     this.updateBands(bands)
   }
 
+  setRhythm(beats: Float32Array, sections: Section[]): void {
+    this.beats = beats
+    this.sections = sections
+    this.renderOverviewImage()
+    this.draw(this.lastPlayhead)
+  }
+
   /** Call after re-picking onsets (threshold/times changed; flux didn't). */
   updateBands(bands: DebugBand[]): void {
     this.bands = bands
     // Fixed y-scale per row from a high percentile, so one huge spike doesn't flatten the rest.
-    this.yMax = bands.map((b) => Math.max(percentile(b.flux, 0.995) * 1.15, maxOf(b.threshold) * 0.6, 1e-3))
+    this.yMax = bands.map((b) => Math.max(percentile(b.flux, 0.995) * 1.15, (b.threshold ? maxOf(b.threshold) : 0) * 0.6, 1e-3))
     this.resize()
     this.renderOverviewImage()
     this.draw(this.lastPlayhead)
@@ -112,7 +133,17 @@ export class DebugView {
     img.width = width
     img.height = height
     const g = img.getContext('2d')!
-    const rowH = height / this.bands.length
+    const dpr = window.devicePixelRatio || 1
+    const stripH = this.sections.length > 1 ? Math.round(6 * dpr) : 0
+    for (const sec of this.sections) {
+      g.fillStyle = sectionColor(sec.label)
+      g.globalAlpha = sec.highEnergy ? 0.9 : 0.45
+      const x0 = Math.round((sec.start / this.duration) * width)
+      const x1 = Math.round((sec.end / this.duration) * width)
+      if (stripH) g.fillRect(x0, height - stripH, Math.max(1, x1 - x0 - 1), stripH)
+    }
+    g.globalAlpha = 1
+    const rowH = (height - stripH) / this.bands.length
     this.bands.forEach((band, b) => {
       const n = band.flux.length
       g.fillStyle = band.color
@@ -187,6 +218,39 @@ export class DebugView {
     }
     g.stroke()
 
+    // Sections: tinted background, boundary line, label at the top.
+    const t1 = t0 + this.viewSeconds
+    for (const sec of this.sections) {
+      if (sec.end < t0 || sec.start > t1) continue
+      const color = sectionColor(sec.label)
+      const x0 = Math.max(0, secToX(sec.start))
+      const x1 = Math.min(width, secToX(sec.end))
+      g.fillStyle = color
+      g.globalAlpha = sec.highEnergy ? 0.1 : 0.05
+      g.fillRect(x0, 0, x1 - x0, height)
+      g.globalAlpha = 1
+      if (sec.start >= t0 && sec.start > 0) {
+        g.fillRect(Math.round(secToX(sec.start)) - dpr, 0, 2 * dpr, height)
+      }
+      g.font = `600 ${12 * dpr}px system-ui, sans-serif`
+      const text = `${sec.label}${sec.highEnergy ? ' ★' : ''}  ${sec.loudnessDb >= 0 ? '+' : ''}${sec.loudnessDb.toFixed(1)} dB`
+      const tw = g.measureText(text).width
+      g.fillText(text, Math.min(Math.max(x0 + 6 * dpr, 6 * dpr), x1 - tw - 6 * dpr), 14 * dpr)
+    }
+
+    // Beat grid: faint lines through every row.
+    g.strokeStyle = textColor
+    g.globalAlpha = 0.35
+    g.lineWidth = dpr
+    g.beginPath()
+    for (let i = lowerBoundF32(this.beats, t0); i < this.beats.length && this.beats[i] < t1; i++) {
+      const x = Math.round(secToX(this.beats[i])) + 0.5
+      g.moveTo(x, 0)
+      g.lineTo(x, height)
+    }
+    g.stroke()
+    g.globalAlpha = 1
+
     const f0 = Math.max(0, Math.floor(t0 / this.frameDuration) - 1)
     this.bands.forEach((band, b) => {
       const top = b * rowH
@@ -224,12 +288,14 @@ export class DebugView {
       g.fill()
 
       // Threshold
-      g.strokeStyle = textColor
-      g.lineWidth = 1 * dpr
-      g.setLineDash([4 * dpr, 3 * dpr])
-      this.traceCurve(g, band.threshold, f0, f1, secToX, valToY, width)
-      g.stroke()
-      g.setLineDash([])
+      if (band.threshold) {
+        g.strokeStyle = textColor
+        g.lineWidth = 1 * dpr
+        g.setLineDash([4 * dpr, 3 * dpr])
+        this.traceCurve(g, band.threshold, f0, f1, secToX, valToY, width)
+        g.stroke()
+        g.setLineDash([])
+      }
 
       // Flux
       g.strokeStyle = band.color
@@ -240,7 +306,7 @@ export class DebugView {
       // Label
       g.fillStyle = band.color
       g.font = `600 ${12 * dpr}px system-ui, sans-serif`
-      g.fillText(band.label, 8 * dpr, top + 16 * dpr)
+      g.fillText(band.label, 8 * dpr, top + (b === 0 ? 32 : 16) * dpr)
     })
 
     // Playhead
@@ -316,9 +382,11 @@ function niceStep(raw: number): number {
 }
 
 export function formatTime(t: number, step = 1): string {
-  const m = Math.floor(t / 60)
-  const s = t - m * 60
   const decimals = step < 0.1 ? 2 : step < 1 ? 1 : 0
-  const sStr = s.toFixed(decimals).padStart(decimals ? 3 + decimals : 2, '0')
+  // Round the *total* first: rounding only the seconds part turns 59.99 s into "0:60".
+  const scale = 10 ** decimals
+  const total = Math.round(Math.max(0, t) * scale) / scale
+  const m = Math.floor(total / 60)
+  const sStr = (total - m * 60).toFixed(decimals).padStart(decimals ? 3 + decimals : 2, '0')
   return `${m}:${sStr}`
 }

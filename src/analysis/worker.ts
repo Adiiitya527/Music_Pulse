@@ -1,5 +1,5 @@
 /// Analysis Web Worker: runs the DSP off the main thread so the UI never freezes.
-import { detectOnsets } from './onset.ts'
+import { analyzeSong } from './pipeline.ts'
 import type { AnalyzeRequest, AnalyzeResponse } from './types.ts'
 
 // tsconfig uses the DOM lib (the WebWorker lib conflicts with it), so describe the bits of the
@@ -16,20 +16,21 @@ scope.onmessage = (event) => {
   try {
     const t0 = performance.now()
     let lastPosted = -1
-    const onsets = detectOnsets(req.samples, req.sampleRate, req.stft, req.onset, (fraction) => {
+    const result = analyzeSong(req.samples, req.sampleRate, req.params, (stage, fraction) => {
       // Throttle to whole percents: postMessage is cheap but not free.
       const pct = Math.floor(fraction * 100)
       if (pct !== lastPosted) {
         lastPosted = pct
-        scope.postMessage({ type: 'progress', stage: 'Onset detection', fraction })
+        scope.postMessage({ type: 'progress', stage, fraction })
       }
     })
     const elapsedMs = performance.now() - t0
 
-    // Transfer the result arrays instead of structured-cloning them.
-    const transfer: Transferable[] = []
-    for (const b of onsets.bands) transfer.push(b.flux.buffer, b.threshold.buffer, b.times.buffer, b.strengths.buffer)
-    scope.postMessage({ type: 'done', onsets, elapsedMs }, transfer)
+    // Transfer the big arrays instead of structured-cloning them.
+    const transfer: Transferable[] = [result.envelope.buffer, result.beats.buffer]
+    for (const b of result.onsets.bands) transfer.push(b.flux.buffer, b.threshold.buffer, b.times.buffer, b.strengths.buffer)
+    transfer.push(result.sections.novelty.buffer, result.sections.segmentTimes.buffer)
+    scope.postMessage({ type: 'done', result, elapsedMs }, transfer)
   } catch (err) {
     scope.postMessage({ type: 'error', message: err instanceof Error ? err.message : String(err) })
   }

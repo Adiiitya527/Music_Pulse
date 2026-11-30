@@ -1,10 +1,10 @@
 import './style.css'
 import { analyzeInWorker } from './analysis/client.ts'
-import { DEFAULT_ONSET, pickBandOnsets, type BandOnsets, type OnsetParams, type OnsetResult } from './analysis/onset.ts'
-import { DEFAULT_STFT } from './analysis/stft.ts'
+import { pickBandOnsets, type BandOnsets } from './analysis/onset.ts'
+import { DEFAULT_ANALYSIS, type AnalysisParams, type AnalysisResult } from './analysis/pipeline.ts'
 import { decodeFile } from './audio/decode.ts'
 import { makeClickSound, Player } from './audio/playback.ts'
-import { DebugView, formatTime, type DebugBand } from './ui/debug.ts'
+import { DebugView, formatTime, sectionColor, type DebugBand } from './ui/debug.ts'
 import { setupDropzone } from './ui/dropzone.ts'
 import { ProgressBar } from './ui/progress.ts'
 
@@ -14,12 +14,14 @@ const BAND_STYLE: Record<string, { color: string; clickHz: number; clickDecay: n
   mid: { color: '#f5b83d', clickHz: 880, clickDecay: 0.015 },
   high: { color: '#4cc2ff', clickHz: 3500, clickDecay: 0.008 },
 }
+/** The beat track: plotted as the combined envelope, heard as a woodblock-ish tock. */
+const BEAT_STYLE = { color: '#c9a6ff', clickHz: 1500, clickDecay: 0.02 }
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="top">
     <h1>Pulse</h1>
-    <span class="tag">Milestone 1 · onset debug</span>
+    <span class="tag">Milestone 2 · rhythm debug</span>
   </header>
 
   <label class="dropzone" id="dropzone" tabindex="0">
@@ -43,6 +45,7 @@ app.innerHTML = `
 
     <canvas id="overview" class="overview"></canvas>
     <canvas id="plot" class="plot"></canvas>
+    <div id="sections" class="sections"></div>
 
     <div class="controls">
       <div id="band-controls" class="bands"></div>
@@ -55,8 +58,8 @@ app.innerHTML = `
         </label>
       </div>
     </div>
-    <p class="hint">Space: play/pause · ←/→: ±5 s · wheel on plot: zoom · click plot or strip: seek ·
-      drop another file to replace</p>
+    <p class="hint">Space: play/pause · ←/→: ±5 s · wheel on plot: zoom · click plot, strip or a section: seek ·
+      drop another file to replace. Beat clicks start on; tick a band's “clicks” to hear its onsets.</p>
   </section>
 `
 
@@ -66,9 +69,9 @@ const debugView = new DebugView($<HTMLCanvasElement>('plot'), $<HTMLCanvasElemen
 
 let ctx: AudioContext | null = null
 let player: Player | null = null
-let analysis: OnsetResult | null = null
-const params: OnsetParams = structuredClone(DEFAULT_ONSET)
-const clickEnabled: Record<string, boolean> = { low: true, mid: true, high: true }
+let analysis: AnalysisResult | null = null
+const params: AnalysisParams = structuredClone(DEFAULT_ANALYSIS)
+const clickEnabled: Record<string, boolean> = { low: false, mid: false, high: false, beats: true }
 let loading = false
 
 setupDropzone($('dropzone'), $<HTMLInputElement>('file-input'), (file) => void loadFile(file))
@@ -84,15 +87,14 @@ async function loadFile(file: File): Promise<void> {
     ctx ??= new AudioContext({ latencyHint: 'interactive' })
     progress.show(`Decoding ${file.name}`, null)
     const decoded = await decodeFile(file, ctx)
-    progress.show('Onset detection', 0)
-    const { onsets, elapsedMs } = await analyzeInWorker(
+    progress.show('Spectral analysis', 0)
+    const { result, elapsedMs } = await analyzeInWorker(
       decoded.mono, // transferred to the worker; don't touch it afterwards
       decoded.sampleRate,
-      DEFAULT_STFT,
       params,
       (stage, fraction) => progress.show(stage, fraction),
     )
-    analysis = onsets
+    analysis = result
 
     player = new Player(ctx, decoded.buffer)
     player.setMusicVolume(Number($<HTMLInputElement>('music-vol').value))
@@ -103,16 +105,27 @@ async function loadFile(file: File): Promise<void> {
     $('song-name').textContent = file.name
     $('duration').textContent = formatTime(decoded.duration)
     const lat = player.latencyInfo()
+    const alt = result.tempo.candidates
+      .filter((c) => Math.abs(c.bpm - result.tempo.bpm) > 1)
+      .map((c) => c.bpm.toFixed(0))
+      .join(' / ')
+    const timings = Object.entries(result.timings)
+      .map(([k, v]) => `${k} ${v.toFixed(0)} ms`)
+      .join(', ')
     $('stats').innerHTML = [
-      `analysis ${(elapsedMs / 1000).toFixed(2)} s`,
-      `${decoded.sampleRate} Hz · hop ${((DEFAULT_STFT.hopSize / decoded.sampleRate) * 1000).toFixed(1)} ms`,
+      `<strong>${result.bpm.toFixed(1)} BPM</strong>${result.tempo.folded ? ' (folded)' : ''} · alt ${alt}`,
+      `${result.beats.length} beats · ${result.sections.sections.length} sections`,
+      `<span title="${timings}">analysis ${(elapsedMs / 1000).toFixed(2)} s</span>`,
+      `${decoded.sampleRate} Hz · hop ${((params.stft.hopSize / decoded.sampleRate) * 1000).toFixed(1)} ms`,
       `output latency ${(lat.output * 1000).toFixed(0)} ms (base ${(lat.base * 1000).toFixed(0)} ms)`,
     ]
       .map((s) => `<span>${s}</span>`)
       .join('')
 
     buildBandControls()
-    debugView.setData(debugBands(), onsets.frameDuration, decoded.duration)
+    debugView.setData(debugBands(), result.onsets.frameDuration, decoded.duration)
+    debugView.setRhythm(result.beats, result.sections.sections)
+    buildSectionList()
     debugView.onSeek = (t) => void player?.seek(t)
     progress.hide()
     $('dropzone').classList.add('compact')
@@ -130,7 +143,7 @@ async function loadFile(file: File): Promise<void> {
 
 function debugBands(): DebugBand[] {
   if (!analysis) return []
-  return analysis.bands.map((b) => ({
+  const rows: DebugBand[] = analysis.onsets.bands.map((b) => ({
     name: b.name,
     label: `${b.name} ${b.loHz}–${b.hiHz} Hz`,
     color: BAND_STYLE[b.name]?.color ?? '#ccc',
@@ -138,21 +151,52 @@ function debugBands(): DebugBand[] {
     threshold: b.threshold,
     times: b.times,
   }))
+  rows.push({
+    name: 'beats',
+    label: `beat envelope · ${analysis.bpm.toFixed(1)} BPM`,
+    color: BEAT_STYLE.color,
+    flux: analysis.envelope,
+    times: analysis.beats,
+  })
+  return rows
+}
+
+/** Clickable chips, one per section: label, time range, loudness, ★ for chorus candidates. */
+function buildSectionList(): void {
+  const list = $('sections')
+  list.innerHTML = ''
+  if (!analysis) return
+  for (const sec of analysis.sections.sections) {
+    const chip = document.createElement('button')
+    chip.type = 'button'
+    chip.className = 'section-chip'
+    chip.style.setProperty('--sec', sectionColor(sec.label))
+    chip.innerHTML = `<strong>${sec.label}${sec.highEnergy ? ' ★' : ''}</strong>
+      <span>${formatTime(sec.start)}–${formatTime(sec.end)}</span>
+      <span class="muted">${sec.loudnessDb >= 0 ? '+' : ''}${sec.loudnessDb.toFixed(1)} dB · e ${sec.energy.toFixed(2)}</span>`
+    chip.title = sec.highEnergy ? 'High-energy section: chorus / ship-mode candidate' : ''
+    chip.addEventListener('click', () => void player?.seek(sec.start))
+    list.append(chip)
+  }
 }
 
 function updateClickTracks(): void {
   if (!analysis || !player || !ctx) return
   const audioCtx = ctx
-  player.setClickTracks(
-    analysis.bands.map((b) => {
-      const style = BAND_STYLE[b.name]!
-      return {
-        times: b.times,
-        enabled: clickEnabled[b.name] ?? true,
-        sound: makeClickSound(audioCtx, style.clickHz, style.clickDecay),
-      }
-    }),
-  )
+  const tracks = analysis.onsets.bands.map((b) => {
+    const style = BAND_STYLE[b.name]!
+    return {
+      times: b.times,
+      enabled: clickEnabled[b.name] ?? false,
+      sound: makeClickSound(audioCtx, style.clickHz, style.clickDecay),
+    }
+  })
+  tracks.push({
+    times: analysis.beats,
+    enabled: clickEnabled.beats ?? true,
+    sound: makeClickSound(audioCtx, BEAT_STYLE.clickHz, BEAT_STYLE.clickDecay),
+  })
+  player.setClickTracks(tracks)
 }
 
 /** One card per band: click toggle, δ slider (re-picks peaks live), onset count. */
@@ -160,8 +204,8 @@ function buildBandControls(): void {
   if (!analysis) return
   const container = $('band-controls')
   container.innerHTML = ''
-  analysis.bands.forEach((band, i) => {
-    const spec = params.bands[i]!
+  analysis.onsets.bands.forEach((band, i) => {
+    const spec = params.onset.bands[i]!
     const style = BAND_STYLE[band.name]!
     const card = document.createElement('div')
     card.className = 'band'
@@ -191,8 +235,9 @@ function buildBandControls(): void {
       if (!analysis) return
       spec.delta = Number(slider.value)
       // Flux doesn't depend on δ, so just re-threshold and re-pick: a few ms, no re-analysis.
-      const updated = pickBandOnsets(analysis.bands[i]!.flux, spec, params, analysis.frameDuration)
-      analysis.bands[i] = updated
+      const { onsets } = analysis
+      const updated = pickBandOnsets(onsets.bands[i]!.flux, spec, params.onset, onsets.frameDuration)
+      onsets.bands[i] = updated
       refresh(updated)
       debugView.updateBands(debugBands())
       updateClickTracks()
@@ -203,6 +248,27 @@ function buildBandControls(): void {
     })
     container.append(card)
   })
+
+  // Beat card: click toggle only (beats don't depend on any δ).
+  const beatIndex = analysis.onsets.bands.length
+  const card = document.createElement('div')
+  card.className = 'band'
+  card.style.setProperty('--band', BEAT_STYLE.color)
+  card.innerHTML = `
+    <div class="band-head">
+      <span class="swatch"></span>
+      <strong>beats</strong>
+      <span class="muted">${analysis.bpm.toFixed(1)} BPM</span>
+      <span class="count">${analysis.beats.length} beats</span>
+    </div>
+    <label class="check"><input type="checkbox" ${clickEnabled.beats ? 'checked' : ''} /> clicks</label>
+    <p class="muted card-note">Dynamic-programming beat tracker over the purple envelope.</p>`
+  const check = card.querySelector<HTMLInputElement>('input[type=checkbox]')!
+  check.addEventListener('change', () => {
+    clickEnabled.beats = check.checked
+    player?.setClickEnabled(beatIndex, check.checked)
+  })
+  container.append(card)
   updateClickTracks()
 }
 
