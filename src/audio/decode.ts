@@ -1,0 +1,40 @@
+export interface DecodedAudio {
+  /** The original (possibly stereo) buffer, used for playback. */
+  buffer: AudioBuffer
+  /** Mono mix-down used for analysis. */
+  mono: Float32Array
+  sampleRate: number
+  duration: number
+}
+
+/**
+ * Decodes any format the browser supports (mp3, ogg, flac, wav, m4a…).
+ *
+ * Sample rate: decodeAudioData always resamples to the AudioContext's rate (usually 48 kHz on
+ * Windows), and there is no way to ask it for the file's native rate. That's fine: the
+ * analysis takes the sample rate as a parameter, and analysing at the playback rate means
+ * the analysis and the audio clock share exactly the same timebase.
+ */
+export async function decodeFile(file: File, ctx: BaseAudioContext): Promise<DecodedAudio> {
+  const bytes = await file.arrayBuffer()
+  const buffer = await ctx.decodeAudioData(bytes)
+  return { buffer, mono: mixToMono(buffer), sampleRate: buffer.sampleRate, duration: buffer.duration }
+}
+
+/** Average of all channels. (Out-of-phase stereo content cancels, which is rare in mastered rock.) */
+export function mixToMono(buffer: AudioBuffer): Float32Array {
+  const n = buffer.length
+  const channels = buffer.numberOfChannels
+  const out = new Float32Array(n)
+  if (channels === 1) {
+    buffer.copyFromChannel(out, 0)
+    return out
+  }
+  for (let c = 0; c < channels; c++) {
+    const data = buffer.getChannelData(c)
+    for (let i = 0; i < n; i++) out[i] += data[i]
+  }
+  const scale = 1 / channels
+  for (let i = 0; i < n; i++) out[i] *= scale
+  return out
+}
