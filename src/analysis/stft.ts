@@ -1,4 +1,4 @@
-import { FFT } from './fft.ts'
+import { RealFFT } from './fft.ts'
 
 /**
  * Short-time Fourier transform: slide a window along the signal and FFT each slice.
@@ -52,10 +52,11 @@ export function stftMagnitudes(
   onFrame: (t: number, mag: Float32Array) => void,
 ): number {
   const { frameSize: n, hopSize } = params
-  const fft = new FFT(n)
+  const fft = new RealFFT(n)
   const window = hannWindow(n)
-  const re = new Float64Array(n)
-  const im = new Float64Array(n)
+  const frame = new Float64Array(n)
+  const re = new Float64Array(n / 2 + 1)
+  const im = new Float64Array(n / 2 + 1)
   const bins = n / 2 + 1
   const mag = new Float32Array(bins)
   const scale = 1 / (n / 4) // 1 / (Σw / 2) for a periodic Hann window
@@ -66,15 +67,14 @@ export function stftMagnitudes(
     const start = t * hopSize - half
     // Fast path: frame entirely inside the signal (the normal case).
     if (start >= 0 && start + n <= signal.length) {
-      for (let i = 0; i < n; i++) re[i] = signal[start + i] * window[i]
+      for (let i = 0; i < n; i++) frame[i] = signal[start + i] * window[i]
     } else {
       for (let i = 0; i < n; i++) {
         const s = start + i
-        re[i] = s >= 0 && s < signal.length ? signal[s] * window[i] : 0
+        frame[i] = s >= 0 && s < signal.length ? signal[s] * window[i] : 0
       }
     }
-    im.fill(0)
-    fft.forward(re, im)
+    fft.forward(frame, re, im)
     // sqrt(re² + im²) rather than Math.hypot: hypot guards against overflow we can't hit here
     // and is several times slower in V8. This loop runs ~30 million times per song.
     for (let k = 0; k < bins; k++) mag[k] = Math.sqrt(re[k] * re[k] + im[k] * im[k]) * scale

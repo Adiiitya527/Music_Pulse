@@ -110,6 +110,85 @@ export class FFT {
   }
 }
 
+/**
+ * FFT of a *real* signal of length N, at about half the cost of a complex FFT of length N.
+ *
+ * Audio is real, so a complex FFT wastes half its work multiplying zeros. Trick: pack the
+ * real signal into a complex one of half the length,
+ *     z[m] = x[2m] + i·x[2m+1],   m = 0 … M−1,   M = N/2,
+ * and do one M-point complex FFT → Z. Even samples e[m] = x[2m] and odd samples o[m] = x[2m+1]
+ * are both real, so their spectra are conjugate-symmetric (E[M−k] = conj E[k]). That lets us
+ * pull them apart:
+ *     E[k] = ( Z[k] + conj Z[M−k] ) / 2
+ *     O[k] = ( Z[k] − conj Z[M−k] ) / 2i
+ * and then do the final radix-2 step by hand (same as in the complex FFT):
+ *     X[k] = E[k] + e^{−2πik/N} · O[k],   k = 0 … N/2     (with Z[M] ≡ Z[0])
+ * A real signal's spectrum is symmetric, so bins 0 … N/2 are all there is to know.
+ */
+export class RealFFT {
+  readonly size: number
+  private readonly half: FFT
+  private readonly zr: Float64Array
+  private readonly zi: Float64Array
+  private readonly cosN: Float64Array
+  private readonly sinN: Float64Array
+
+  constructor(size: number) {
+    if (!Number.isInteger(size) || size < 4 || (size & (size - 1)) !== 0) {
+      throw new RangeError(`RealFFT size must be a power of two ≥ 4, got ${size}`)
+    }
+    this.size = size
+    const m = size / 2
+    this.half = new FFT(m)
+    this.zr = new Float64Array(m)
+    this.zi = new Float64Array(m)
+    this.cosN = new Float64Array(m + 1)
+    this.sinN = new Float64Array(m + 1)
+    for (let k = 0; k <= m; k++) {
+      this.cosN[k] = Math.cos((2 * Math.PI * k) / size)
+      this.sinN[k] = Math.sin((2 * Math.PI * k) / size)
+    }
+  }
+
+  /**
+   * Forward transform of real `x` (length N). Writes bins 0 … N/2 into `outRe`/`outIm`
+   * (length ≥ N/2 + 1).
+   */
+  forward(x: Float64Array, outRe: Float64Array, outIm: Float64Array): void {
+    const n = this.size
+    const m = n / 2
+    if (x.length !== n) throw new RangeError(`RealFFT expected input of length ${n}`)
+    const zr = this.zr
+    const zi = this.zi
+    for (let j = 0; j < m; j++) {
+      zr[j] = x[2 * j]
+      zi[j] = x[2 * j + 1]
+    }
+    this.half.forward(zr, zi)
+
+    for (let k = 0; k <= m; k++) {
+      const a = k === m ? 0 : k // Z[M] ≡ Z[0]
+      const b = k === 0 ? 0 : m - k // Z[M−k], with Z[M] ≡ Z[0]
+      // conj(Z[M−k])
+      const cr = zr[b]
+      const ci = -zi[b]
+      // E = (Z[k] + conj Z[M−k]) / 2
+      const er = 0.5 * (zr[a] + cr)
+      const ei = 0.5 * (zi[a] + ci)
+      // O = (Z[k] − conj Z[M−k]) / 2i  →  dividing by i maps (p + iq) to (q − ip)
+      const dr = 0.5 * (zr[a] - cr)
+      const di = 0.5 * (zi[a] - ci)
+      const or = di
+      const oi = -dr
+      // X = E + W·O, W = e^{−2πik/N} = cos − i·sin
+      const wr = this.cosN[k]
+      const wi = -this.sinN[k]
+      outRe[k] = er + (wr * or - wi * oi)
+      outIm[k] = ei + (wr * oi + wi * or)
+    }
+  }
+}
+
 function reverseBits(x: number, bits: number): number {
   let r = 0
   for (let i = 0; i < bits; i++) {

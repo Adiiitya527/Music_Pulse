@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FFT } from '../../src/analysis/fft.ts'
+import { FFT, RealFFT } from '../../src/analysis/fft.ts'
 import { mulberry32 } from '../helpers/signals.ts'
 
 /** Reference O(N²) DFT straight from the definition, computed in float64. */
@@ -93,5 +93,19 @@ describe('FFT', () => {
   it('rejects sizes that are not powers of two', () => {
     expect(() => new FFT(1000)).toThrow(RangeError)
     expect(() => new FFT(1)).toThrow(RangeError)
+  })
+})
+
+describe('RealFFT', () => {
+  it.each([4, 8, 64, 1024, 2048])('matches the complex FFT on real input, bins 0…N/2 (N=%i)', (n) => {
+    const rand = mulberry32(n + 1)
+    const x = Float64Array.from({ length: n }, () => rand() * 2 - 1)
+    const re = x.slice()
+    const im = new Float64Array(n)
+    new FFT(n).forward(re, im)
+    const outRe = new Float64Array(n / 2 + 1)
+    const outIm = new Float64Array(n / 2 + 1)
+    new RealFFT(n).forward(x, outRe, outIm)
+    expect(maxRelativeError(outRe, outIm, re.slice(0, n / 2 + 1), im.slice(0, n / 2 + 1))).toBeLessThan(1e-12)
   })
 })
