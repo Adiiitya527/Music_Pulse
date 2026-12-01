@@ -92,6 +92,11 @@ tests/        mirrors src/
 4. **Generator:** analysis → level, the beatability verifier, and seeded determinism.
 5. **Feel & visuals:** ship mode on choruses, beat-reactive background and glow (cheap tricks like
    additive blending, no heavy blur), particles, camera shake on kicks, attempt counter, progress bar.
+   **Song library:** songs the player has dropped in are remembered in the browser (IndexedDB: the file
+   plus its cached analysis, keyed by a content hash), so replays start instantly with no re-analysis.
+   Show each song's BPM, length and best attempt. Standard browser APIs only.
+   (Streaming services like Spotify/Apple Music are not an option: their web SDKs play DRM-protected
+   audio the page can't read, so there are no samples to analyse.)
 6. **Ship it:** GitHub Pages deploy via Actions, and a README with analysis plots and an explanation of
    the techniques.
 
