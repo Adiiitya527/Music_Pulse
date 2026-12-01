@@ -141,8 +141,17 @@ export class Player {
 
   /** The song position you are *hearing* right now. Use this for anything visual. */
   currentTime(): number {
+    return this.songTimeAt(performance.now())
+  }
+
+  /**
+   * The song position that was being *heard* at performance-clock time `perfMs`. Input events
+   * carry `event.timeStamp` on this same clock, so a key press can be placed on the song timeline
+   * exactly when it happened, not when the next frame got around to reading it.
+   */
+  songTimeAt(perfMs: number): number {
     if (!this.playing) return this.pausedAt
-    return this.heardContextTime() - this.startCtxTime + this.startSongTime + this.userOffset
+    return this.heardContextTime(perfMs) - this.startCtxTime + this.startSongTime + this.userOffset
   }
 
   /** Output latency estimate in seconds, for display. */
@@ -155,13 +164,13 @@ export class Player {
     }
   }
 
-  private heardContextTime(): number {
+  private heardContextTime(perfMs: number): number {
     const ts = this.ctx.getOutputTimestamp?.()
     if (ts && ts.contextTime && ts.performanceTime) {
-      return ts.contextTime + (performance.now() - ts.performanceTime) / 1000
+      return ts.contextTime + (perfMs - ts.performanceTime) / 1000
     }
     const latency = this.ctx.outputLatency || this.ctx.baseLatency || 0
-    return this.ctx.currentTime - latency
+    return this.ctx.currentTime - latency - (performance.now() - perfMs) / 1000
   }
 
   /** Song position at the context's render head (where scheduling happens). */

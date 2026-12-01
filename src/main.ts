@@ -3,7 +3,10 @@ import { analyzeInWorker } from './analysis/client.ts'
 import { pickBandOnsets, type BandOnsets } from './analysis/onset.ts'
 import { DEFAULT_ANALYSIS, type AnalysisParams, type AnalysisResult } from './analysis/pipeline.ts'
 import { decodeFile } from './audio/decode.ts'
+import { makeMetronome } from './audio/metronome.ts'
 import { makeClickSound, Player } from './audio/playback.ts'
+import { TEST_BPM, testLevel } from './game/level.ts'
+import { GameScreen } from './ui/game.ts'
 import { DebugView, formatTime, sectionColor, type DebugBand } from './ui/debug.ts'
 import { setupDropzone } from './ui/dropzone.ts'
 import { ProgressBar } from './ui/progress.ts'
@@ -21,7 +24,7 @@ const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="top">
     <h1>Pulse</h1>
-    <span class="tag">Milestone 2 · rhythm debug</span>
+    <span class="tag">Milestone 3 · game core</span>
   </header>
 
   <label class="dropzone" id="dropzone" tabindex="0">
@@ -30,10 +33,22 @@ app.innerHTML = `
     <span>or click to choose a file · mp3, ogg, flac, wav, m4a</span>
   </label>
 
+  <div id="menu" class="menu">
+    <button id="play-test" class="primary" type="button">▶ Play the test level</button>
+    <span class="muted">A hand-made level on a 120 BPM metronome. Or drop a song above to play the same
+      level to your music (levels generated from the song come in Milestone 4).</span>
+  </div>
+
   <div id="progress" hidden></div>
   <p id="error" class="error" hidden></p>
 
+  <section id="game" class="game" hidden></section>
+
   <section id="debug" hidden>
+    <div class="view-switch">
+      <span class="muted">Analysis view</span>
+      <button id="to-game" class="secondary" type="button">▶ Back to the game (D)</button>
+    </div>
     <div class="transport">
       <button id="play" class="play" type="button" aria-label="Play">▶</button>
       <div class="now">
@@ -73,6 +88,39 @@ let analysis: AnalysisResult | null = null
 const params: AnalysisParams = structuredClone(DEFAULT_ANALYSIS)
 const clickEnabled: Record<string, boolean> = { low: false, mid: false, high: false, beats: true }
 let loading = false
+type Mode = 'menu' | 'game' | 'debug'
+let mode: Mode = 'menu'
+let song: { buffer: AudioBuffer; title: string } | null = null
+const game = new GameScreen($('game'))
+
+/** Switches screens. Only one thing may play audio at a time, so leaving a screen stops it. */
+function setMode(next: Mode): void {
+  if (next === 'debug' && !analysis) return
+  if (mode === 'game') game.stop()
+  if (mode === 'debug') {
+    player?.pause()
+    updatePlayButton()
+  }
+  mode = next
+  $('menu').hidden = next !== 'menu'
+  $('game').hidden = next !== 'game'
+  $('debug').hidden = next !== 'debug'
+  $('dropzone').classList.toggle('compact', next !== 'menu')
+  // A focused button would also react to Space, which is the jump key.
+  ;(document.activeElement as HTMLElement | null)?.blur()
+  if (next === 'game' && ctx && song) {
+    game.start({ ctx, buffer: song.buffer, level: testLevel(song.buffer.duration), title: song.title })
+  }
+}
+
+$('play-test').addEventListener('click', () => {
+  ctx ??= new AudioContext({ latencyHint: 'interactive' })
+  const duration = 64
+  song = { buffer: makeMetronome(ctx, TEST_BPM, duration), title: `Test level · ${TEST_BPM} BPM metronome` }
+  analysis = null
+  setMode('game')
+})
+$('to-game').addEventListener('click', () => setMode('game'))
 
 setupDropzone($('dropzone'), $<HTMLInputElement>('file-input'), (file) => void loadFile(file))
 
@@ -128,9 +176,9 @@ async function loadFile(file: File): Promise<void> {
     buildSectionList()
     debugView.onSeek = (t) => void player?.seek(t)
     progress.hide()
-    $('dropzone').classList.add('compact')
-    $('debug').hidden = false
+    song = { buffer: decoded.buffer, title: file.name }
     updatePlayButton()
+    setMode('game')
   } catch (err) {
     progress.hide()
     const msg = err instanceof Error ? err.message : String(err)
@@ -299,8 +347,16 @@ $<HTMLInputElement>('offset').addEventListener('input', (e) => {
   if (player) player.userOffset = ms / 1000
 })
 
+// Screen switching: D toggles game ⇄ analysis view, Esc goes back to the menu.
 window.addEventListener('keydown', (e) => {
-  if (!player || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return
+  if (e.code === 'KeyD' && analysis && (mode === 'game' || mode === 'debug')) setMode(mode === 'game' ? 'debug' : 'game')
+  else if (e.code === 'Escape' && mode !== 'menu') setMode('menu')
+})
+
+// Analysis-view transport keys (the game screen handles its own keys).
+window.addEventListener('keydown', (e) => {
+  if (mode !== 'debug' || !player || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return
   if (e.code === 'Space') {
     e.preventDefault()
     void togglePlay()
@@ -313,7 +369,7 @@ window.addEventListener('keydown', (e) => {
 
 // Render loop: only *reads* the audio clock; it never drives time itself.
 function frame(): void {
-  if (player && !$('debug').hidden) {
+  if (player && mode === 'debug') {
     const t = player.currentTime()
     debugView.draw(t)
     $('time').textContent = formatTime(Math.max(0, t))
