@@ -1,6 +1,6 @@
-import { overlaps, obstacleBox, spikeHitbox, type Box } from './collision.ts'
+import { overlaps, obstacleBox, spikeHitbox } from './collision.ts'
 import { DX, GRAVITY_STEP, JUMP_STEPS, JUMP_VELOCITY_STEP, PLAYER_SIZE } from './constants.ts'
-import { forEachObstacleIn, type Level, type Obstacle } from './level.ts'
+import { firstObstacleFrom, type Level } from './level.ts'
 import { initialState, type PlayerState } from './player.ts'
 
 /**
@@ -43,32 +43,43 @@ export function step(s: PlayerState, held: boolean, level: Level): PlayerState {
   onGround = false
   let dead = false
 
+  // Obstacles that can touch the cube this step: obs[first … end) (sorted by x). Iterated directly,
+  // with no arrays or closures, because the level verifier calls this millions of times.
+  // Decorations ('deco') are visual only and skipped everywhere.
+  const obs = level.obstacles
+  const first = firstObstacleFrom(level, x)
+  const x1 = x + PLAYER_SIZE
+  let end = first
+  while (end < obs.length && obs[end]!.x < x1) end++
+
   // Blocks, phase 1: find the highest block we can land on.
-  const blocks: Obstacle[] = []
-  const spikes: Obstacle[] = []
-  forEachObstacleIn(level, x, x + PLAYER_SIZE, (o) => (o.kind === 'block' ? blocks : spikes).push(o))
-  let box: Box = { x0: x, x1: x + PLAYER_SIZE, y0: y, y1: y + PLAYER_SIZE }
-  for (const b of blocks) {
-    const bb = obstacleBox(b)
-    if (!overlaps(box, bb)) continue
-    if (vy <= 0 && prevY >= bb.y1 - LAND_TOLERANCE && bb.y1 > y) {
-      y = bb.y1
+  for (let i = first; i < end; i++) {
+    const b = obs[i]!
+    if (b.kind !== 'block' || b.x + b.w <= x) continue
+    const top = b.y + b.h
+    if (!(y < top && y + PLAYER_SIZE > b.y)) continue // no vertical overlap
+    if (vy <= 0 && prevY >= top - LAND_TOLERANCE && top > y) {
+      y = top
       vy = 0
       onGround = true
-      box = { x0: x, x1: x + PLAYER_SIZE, y0: y, y1: y + PLAYER_SIZE }
     }
   }
   // Blocks, phase 2: after snapping onto the best top, any remaining overlap is a crash.
-  for (const b of blocks) if (overlaps(box, obstacleBox(b))) dead = true
+  for (let i = first; i < end; i++) {
+    const b = obs[i]!
+    if (b.kind === 'block' && overlaps({ x0: x, x1, y0: y, y1: y + PLAYER_SIZE }, obstacleBox(b))) dead = true
+  }
 
   if (y <= 0) {
     y = 0
     vy = 0
     onGround = true
-    box = { x0: x, x1: x + PLAYER_SIZE, y0: y, y1: y + PLAYER_SIZE }
   }
 
-  for (const sp of spikes) if (overlaps(box, spikeHitbox(sp))) dead = true
+  for (let i = first; i < end; i++) {
+    const sp = obs[i]!
+    if (sp.kind === 'spike' && overlaps({ x0: x, x1, y0: y, y1: y + PLAYER_SIZE }, spikeHitbox(sp))) dead = true
+  }
 
   // Visual rotation bookkeeping: 180° per full jump; land on the nearest face.
   let airSteps = s.airSteps

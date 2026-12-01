@@ -5,7 +5,8 @@ import { SPEED } from './constants.ts'
  * Because the player runs at constant speed, x = SPEED · t: an obstacle at x is reached at
  * song time x / SPEED.
  */
-export type ObstacleKind = 'spike' | 'block'
+/** 'deco' is visual only: drawn, but ignored by the physics. */
+export type ObstacleKind = 'spike' | 'block' | 'deco'
 
 export interface Obstacle {
   kind: ObstacleKind
