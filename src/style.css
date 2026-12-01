@@ -467,3 +467,57 @@ button.secondary:focus-visible {
   color: var(--accent);
   font-weight: 600;
 }
+
+/* Level panel (Milestone 4) */
+.level-panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.level-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.level-head .spacer {
+  flex: 1;
+}
+.seed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.seed input {
+  width: 6em;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+button.secondary:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+#level-log summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+#level-log ol {
+  margin: 6px 0 0;
+  padding-left: 1.4em;
+  font-size: 0.85rem;
+  max-height: 180px;
+  overflow: auto;
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}

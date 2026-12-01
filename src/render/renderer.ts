@@ -120,6 +120,20 @@ export class Renderer {
     // Obstacles in view
     const lw = Math.max(1.5, ppb * 0.06)
     forEachObstacleIn(v.level, camX - 1, camX + W / ppb + 1, (o) => {
+      if (o.kind === 'deco') {
+        // Ground light on a drum hit that isn't a jump. It sits under the cube's centre at the
+        // hit's time, so it flares exactly as you hear the hit. Additive blending = cheap glow.
+        const d = Math.abs(px + PLAYER_SIZE / 2 - o.x)
+        const flare = Math.max(0, 1 - d / 1.2)
+        g.save()
+        g.globalCompositeOperation = 'lighter'
+        g.fillStyle = `rgba(179,140,255,${0.25 + 0.6 * flare})`
+        const w = o.w * ppb * (1 + flare)
+        const h = o.h * ppb * (1 + 1.5 * flare)
+        g.fillRect(sx(o.x) - w / 2, sy(0) - h, w, h)
+        g.restore()
+        return
+      }
       if (o.kind === 'block') {
         g.fillStyle = COLORS.blockFill
         g.strokeStyle = COLORS.blockStroke

@@ -22,6 +22,15 @@ export interface DebugBand {
   times: Float32Array
 }
 
+/** Level markers in the debug plot, by pattern. */
+export const LEVEL_COLORS: Record<string, string> = {
+  spike: '#ff6b5e',
+  double: '#ff3d7f',
+  step: '#7aa2ff',
+  stepSpike: '#7affc4',
+  consumed: '#7affc4',
+}
+
 /** One colour per section label (A, B, C …), cycling. */
 const SECTION_COLORS = ['#7aa2ff', '#ff7ab8', '#7affc4', '#ffd27a', '#c38bff', '#7ae8ff']
 export function sectionColor(label: string): string {
@@ -43,6 +52,8 @@ export class DebugView {
   private lastPlayhead = 0
   private beats: Float32Array = new Float32Array(0)
   private sections: Section[] = []
+  private levelJumps: { time: number; pattern: string }[] = []
+  private levelChanges: { time: number; action: string }[] = []
   viewSeconds = 6
   onSeek: ((t: number) => void) | null = null
 
@@ -90,6 +101,13 @@ export class DebugView {
     this.frameDuration = frameDuration
     this.duration = duration
     this.updateBands(bands)
+  }
+
+  /** Generated level: jump moments (by pattern) and the verifier's changes, drawn in the last row. */
+  setLevel(jumps: { time: number; pattern: string }[], changes: { time: number; action: string }[]): void {
+    this.levelJumps = jumps
+    this.levelChanges = changes
+    this.draw(this.lastPlayhead)
   }
 
   setRhythm(beats: Float32Array, sections: Section[]): void {
@@ -308,6 +326,31 @@ export class DebugView {
       g.font = `600 ${12 * dpr}px system-ui, sans-serif`
       g.fillText(band.label, 8 * dpr, top + (b === 0 ? 32 : 16) * dpr)
     })
+
+    // Level: jump moments as ticks along the bottom of the last row, coloured by pattern;
+    // verifier changes as orange crosses above them.
+    if (this.levelJumps.length || this.levelChanges.length) {
+      const bottom = height - 3 * dpr
+      const tickH = 10 * dpr
+      for (const j of this.levelJumps) {
+        if (j.time < t0 - 0.2 || j.time > t1 + 0.2) continue
+        g.fillStyle = LEVEL_COLORS[j.pattern] ?? '#ccc'
+        g.fillRect(Math.round(secToX(j.time)) - 2 * dpr, bottom - tickH, 4 * dpr, tickH)
+      }
+      g.strokeStyle = '#ff9f43'
+      g.lineWidth = 2 * dpr
+      g.beginPath()
+      for (const c of this.levelChanges) {
+        if (c.time < t0 - 0.2 || c.time > t1 + 0.2) continue
+        const x = secToX(c.time)
+        const y = bottom - tickH - 8 * dpr
+        g.moveTo(x - 4 * dpr, y - 4 * dpr)
+        g.lineTo(x + 4 * dpr, y + 4 * dpr)
+        g.moveTo(x + 4 * dpr, y - 4 * dpr)
+        g.lineTo(x - 4 * dpr, y + 4 * dpr)
+      }
+      g.stroke()
+    }
 
     // Playhead
     g.fillStyle = playheadColor
