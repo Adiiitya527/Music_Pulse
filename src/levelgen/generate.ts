@@ -61,9 +61,16 @@ interface TierRules {
 }
 
 const TIERS: Record<Tier, TierRules> = {
-  quiet: { gapBeats: 2, onBeatOnly: true, keep: 0.75, patterns: { spike: 1 } },
-  normal: { gapBeats: 1, onBeatOnly: true, keep: 0.9, patterns: { spike: 0.65, double: 0.2, step: 0.15 } },
-  high: { gapBeats: 0.5, onBeatOnly: false, keep: 1, patterns: { spike: 0.35, double: 0.3, step: 0.2, stepSpike: 0.15 } },
+  // Drum-only picks (when no instrument cue applies). Pads and orb pits need room after them;
+  // the pattern loop checks that and falls back to a spike when there is none.
+  quiet: { gapBeats: 2, onBeatOnly: true, keep: 0.75, patterns: { spike: 0.85, pit: 0.15 } },
+  normal: { gapBeats: 1, onBeatOnly: true, keep: 0.9, patterns: { spike: 0.48, double: 0.17, step: 0.13, pit: 0.12, padSpikes: 0.1 } },
+  high: {
+    gapBeats: 0.5,
+    onBeatOnly: false,
+    keep: 1,
+    patterns: { spike: 0.22, double: 0.2, step: 0.14, stepSpike: 0.12, pit: 0.1, padSpikes: 0.1, pitOrb: 0.12 },
+  },
 }
 
 export interface GenParams {
@@ -248,14 +255,41 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
   // ── 3. Cube patterns (drums pick the moment; instruments, when trusted, pick the shape) ──
   const recent: string[] = []
   let lastOrbTime = -Infinity
+  /**
+   * Pads and orb pits keep the cube in the air longer than a jump, so the next jump has to wait.
+   * Rather than requiring an empty stretch after the drum hit (rock rarely leaves one: a jump
+   * every 0.5–1 s), the pattern may take over up to 2 following drum hits: they become lights,
+   * and the pad's lift or the orb tap is the rhythmic action there instead. Never over a gate or
+   * near a ship portal. Returns how many jumps to take over, or −1 if there's no room.
+   */
+  const roomAfter = (i: number, needSec: number): number => {
+    const t = jumps[i]!.time
+    const x = t * SPEED
+    if (portalXs.some((p) => p > x - 2 && p < x + 14)) return -1
+    let k = i + 1
+    while (jumps[k] && jumps[k]!.time - t < needSec) {
+      if (isGate(jumps[k]) || jumps[k]!.pattern === 'consumed') return -1
+      k++
+    }
+    const n = k - i - 1
+    return n <= 2 ? n : -1
+  }
+  /** Where to put the orb for a drum-picked orb pit: on the next drum hit in reach, else mid-arc. */
+  const orbTimeFor = (t: number): number => hits.find((h) => h.time - t >= 0.18 && h.time - t <= 0.35)?.time ?? t + 0.25
+  const PAD_ROOM = 0.8
+  const ORB_ROOM = 1.0
+  const MIN_BEFORE = 0.45
   for (let i = 0; i < jumps.length; i++) {
     const j = jumps[i]!
     if (j.pattern === 'consumed' || isGate(j)) continue
     const prev = jumps[i - 1]
-    const next = jumps[i + 1]
     const gapBefore = prev ? j.time - prev.time : Infinity
-    const gapAfter = next ? next.time - j.time : Infinity
+    // Pads and orbs assume a takeoff from the floor. A platform just before can reach over where
+    // a pad would go (the cube walks off it past the pad), and a jump from on top of one passes
+    // a block above the orb: neither straight after a platform.
+    const flatGround = !(prev && ['step', 'stepSpike', 'consumed'].includes(prev.pattern) && gapBefore < 1.2)
     let kind: PatternKind | null = null
+    let takeOver = 0
     if (cues && j.tier !== 'quiet') {
       // One draw per rule, always in the same order, so the RNG sequence is deterministic.
       const rPad = rng.next()
@@ -264,12 +298,16 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
       const rPit = rng.next()
       const accent = accentInFlight(cues, j.time)
       const rise = bassRiseAt(cues, j.time)
-      if (phraseStartNear(cues, j.time) && gapAfter >= 0.8 && gapBefore >= 0.6 && rPad < (cues.vocalsMono ? 0.35 : 0.7)) {
+      const padRoom = roomAfter(i, PAD_ROOM)
+      const orbRoom = roomAfter(i, ORB_ROOM)
+      if (phraseStartNear(cues, j.time) && flatGround && padRoom >= 0 && gapBefore >= MIN_BEFORE && rPad < (cues.vocalsMono ? 0.35 : 0.7)) {
         kind = 'padSpikes'
+        takeOver = padRoom
         j.cue = 'vocals'
-      } else if (accent !== null && gapAfter >= 1.0 && gapBefore >= 0.5 && j.time - lastOrbTime >= params.orbMinGapSec && rOrb < 0.6) {
+      } else if (accent !== null && flatGround && orbRoom >= 0 && gapBefore >= MIN_BEFORE && j.time - lastOrbTime >= params.orbMinGapSec && rOrb < 0.6) {
         const pos = jumpPosition(accent - j.time, SPEED)
         kind = 'pitOrb'
+        takeOver = orbRoom
         lastOrbTime = j.time
         j.extra = { orbDx: pos.dx, orbY: pos.y }
         j.cue = 'guitar'
@@ -286,32 +324,48 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
       kind = rng.weighted(TIERS[j.tier].patterns as Record<PatternKind, number>)
       // Variety: never the same pattern three times in a row.
       if (recent.length >= 2 && recent.every((p) => p === kind)) kind = kind === 'spike' ? 'double' : 'spike'
+      if (kind === 'padSpikes' || kind === 'pitOrb') {
+        const room = roomAfter(i, kind === 'pitOrb' ? ORB_ROOM : PAD_ROOM)
+        const orbOk = kind !== 'pitOrb' || j.time - lastOrbTime >= params.orbMinGapSec
+        if (room < 0 || gapBefore < MIN_BEFORE || !orbOk || !flatGround) kind = 'spike'
+        else {
+          takeOver = room
+          if (kind === 'pitOrb') {
+            const pos = jumpPosition(orbTimeFor(j.time) - j.time, SPEED)
+            j.extra = { orbDx: pos.dx, orbY: pos.y }
+            lastOrbTime = j.time
+          }
+        }
+      }
     }
-    const closeNext = next !== undefined && !isGate(next) && (next.time - j.time) * SPEED < 12
+    // The drum hits a pad or orb pit takes over leave the jump list (they become lights).
+    if (takeOver > 0) jumps.splice(i + 1, takeOver)
+    const after = jumps[i + 1]
+    const closeNext = after !== undefined && !isGate(after) && (after.time - j.time) * SPEED < 12
     if (kind === 'stepSpike' && !closeNext) kind = 'step'
     j.pattern = kind
-    if (kind === 'stepSpike') next!.pattern = 'consumed'
+    if (kind === 'stepSpike') after!.pattern = 'consumed'
     recent.push(kind)
     if (recent.length > 2) recent.shift()
   }
 
-  // ── 3d. Fillers between jumps: busy guitar over a long gap → stay under a roof ──
+  // ── 3d. Fillers between jumps: a long gap gets a roof (or hanging spikes in a chorus); much
+  //    more often where the guitar is busy and sustained over that gap. ──
   const fillers: Filler[] = []
-  if (cues) {
-    for (let i = 0; i + 1 < jumps.length; i++) {
-      const a = jumps[i]!
-      const b = jumps[i + 1]!
-      if (isGate(a) || isGate(b) || a.tier === 'quiet') continue
-      if (!['spike', 'double', 'pit'].includes(a.pattern)) continue // not after platforms, pads or orbs
-      if (b.time - a.time < 1.3) continue
-      const r = rng.next()
-      if (!guitarBusy(cues, a.time, b.time) || r >= 0.5) continue
-      const x0 = a.time * SPEED + 6.5 // after the jump over a's obstacle has landed
-      const x1 = b.time * SPEED - 0.5 // before b's takeoff rises into it
-      if (x1 - x0 < 3) continue
-      if (portalXs.some((p) => p > x0 - 3 && p < x1 + 3)) continue
-      fillers.push({ kind: a.tier === 'high' ? 'hanging' : 'roof', x0, x1, time: x0 / SPEED })
-    }
+  for (let i = 0; i + 1 < jumps.length; i++) {
+    const a = jumps[i]!
+    const b = jumps[i + 1]!
+    if (isGate(a) || isGate(b) || a.tier === 'quiet') continue
+    if (!['spike', 'double', 'pit'].includes(a.pattern)) continue // not after platforms, pads or orbs
+    if (b.time - a.time < 1.3) continue
+    const r = rng.next()
+    const busy = cues !== null && guitarBusy(cues, a.time, b.time)
+    if (r >= (busy ? 0.5 : 0.2)) continue
+    const x0 = a.time * SPEED + 6.5 // after the jump over a's obstacle has landed
+    const x1 = b.time * SPEED - 0.5 // before b's takeoff rises into it
+    if (x1 - x0 < 3) continue
+    if (portalXs.some((p) => p > x0 - 3 && p < x1 + 3)) continue
+    fillers.push({ kind: a.tier === 'high' ? 'hanging' : 'roof', x0, x1, time: x0 / SPEED })
   }
 
   // ── 4. Decorations: chosen-but-not-jump hits light up the ground under the cube's centre. ──

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { STEP_RATE } from '../../src/game/constants.ts'
+import { SPEED, STEP_RATE } from '../../src/game/constants.ts'
 import { simulate, tapsToInputs } from '../../src/game/physics.ts'
 import { genInputFrom, type GenInput } from '../../src/levelgen/events.ts'
 import { DEFAULT_GEN, generateLevel } from '../../src/levelgen/generate.ts'
@@ -31,12 +31,20 @@ describe('generated levels are proven beatable', () => {
     }
   })
 
-  it('jumping exactly on every chosen drum hit beats the level ("jump on the kick")', () => {
-    // Cube levels only: ship gates are flown through, not tapped.
+  it('tapping on the music beats the level: every drum jump, orbs on their beat, never on a pad', () => {
+    // Cube levels only: ship gates are flown through, not tapped. A pad launches the cube by
+    // itself (tapping there would jump over the pad, into its spikes); an orb pit needs a second
+    // tap, on the hit the orb was placed for (the orb sits where the cube is at that moment).
     for (const bpm of [100, 138, 170]) {
       for (let seed = 1; seed <= 5; seed++) {
         const g = generateLevel(songInput(bpm), { ...DEFAULT_GEN, seed, shipChance: 0 })
-        const r = simulate(g.level, tapsToInputs(g.jumps.map((j) => j.time + 0.5 / STEP_RATE), STEP_RATE))
+        const taps: number[] = []
+        for (const j of g.jumps) {
+          if (j.pattern === 'padSpikes') continue
+          taps.push(j.time)
+          if (j.pattern === 'pitOrb') taps.push(j.time + j.extra!.orbDx! / SPEED)
+        }
+        const r = simulate(g.level, tapsToInputs(taps.map((t) => t + 0.5 / STEP_RATE), STEP_RATE))
         expect(r.finished, `${bpm} BPM seed ${seed}: died at x=${r.final.x.toFixed(1)}`).toBe(true)
       }
     }

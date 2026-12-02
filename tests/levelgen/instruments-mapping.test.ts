@@ -82,18 +82,29 @@ describe('instrument cues shape the level (hand-built layers)', () => {
     })
     expect(off.level.obstacles).toEqual(plain.level.obstacles)
     expect(plain.jumps.some((j) => j.cue)).toBe(false)
-    expect(plain.fillers).toEqual([])
   })
 
-  it('a sung phrase starting on a jump → jump pad over spikes, only there', () => {
-    const phrases = [6, 14, 22, 30].map((t) => ({ start: t, end: t + 1.5 }))
+  it('drums alone already give varied levels: pits and pads appear without any instrument layer', () => {
+    const kinds = new Set<string>()
+    for (const seed of SEEDS) {
+      const g = generateLevel(baseInput(), { ...DEFAULT_GEN, seed })
+      expectSound(g, `seed ${seed}`)
+      for (const j of g.jumps) kinds.add(j.pattern)
+    }
+    expect(kinds.has('pit')).toBe(true)
+    expect(kinds.has('padSpikes')).toBe(true)
+  })
+
+  it('a sung phrase coming in just before (or on) a jump → jump pad over spikes', () => {
+    // Entries a quarter-beat before the kick (a pickup), as singers often do.
+    const phrases = [5.75, 13.75, 21.75, 29.75].map((t) => ({ start: t, end: t + 1.5 }))
     let pads = 0
     for (const seed of SEEDS) {
       const g = generateLevel(withLayers({ phrases }), { ...DEFAULT_GEN, seed })
       expectSound(g, `seed ${seed}`)
-      for (const j of g.jumps.filter((j) => j.pattern === 'padSpikes')) {
-        expect(j.cue).toBe('vocals')
-        expect(phrases.some((p) => Math.abs(p.start - j.time) <= 0.15), `pad at ${j.time}`).toBe(true)
+      for (const j of g.jumps.filter((j) => j.cue === 'vocals')) {
+        expect(j.pattern).toBe('padSpikes')
+        expect(phrases.some((p) => p.start >= j.time - 0.5 && p.start <= j.time + 0.15), `pad at ${j.time}`).toBe(true)
         pads++
       }
     }
@@ -128,13 +139,13 @@ describe('instrument cues shape the level (hand-built layers)', () => {
     }
   })
 
-  it('in a mono file the guitar layer is not trusted: no orbs, no fillers', () => {
+  it('in a mono file the guitar layer is not trusted: the level is exactly the one without guitar', () => {
     const accents = Array.from({ length: 19 }, (_, i) => 2 + 2 * i + 0.25)
     for (const seed of SEEDS) {
       const g = generateLevel(withLayers({ accents, activity: 1, source: 'mono-fallback' }), { ...DEFAULT_GEN, seed })
+      const none = generateLevel(withLayers({ source: 'mono-fallback' }), { ...DEFAULT_GEN, seed })
       expect(g.jumps.some((j) => j.cue === 'guitar')).toBe(false)
-      expect(g.level.obstacles.some((o) => o.kind === 'orb')).toBe(false)
-      expect(g.fillers).toEqual([])
+      expect(g.level.obstacles).toEqual(none.level.obstacles)
     }
   })
 
@@ -165,8 +176,11 @@ describe('instrument cues shape the level (hand-built layers)', () => {
     expect(pits).toBeGreaterThan(SEEDS.length)
   })
 
-  it('busy guitar over a long gap → a roof between jumps (and none when the guitar is quiet)', () => {
+  it('busy guitar over a long gap → a roof between jumps (more often than with quiet guitar)', () => {
+    // Both runs make the same random draws (the guitar only changes the threshold: 0.5 busy,
+    // 0.2 quiet), so every quiet-guitar roof must also be in the busy-guitar level.
     let roofs = 0
+    let quietRoofs = 0
     for (const seed of SEEDS) {
       const busy = generateLevel(withLayers({ accents: [1], activity: 0.9 }), { ...DEFAULT_GEN, seed })
       expectSound(busy, `seed ${seed}`)
@@ -179,9 +193,12 @@ describe('instrument cues shape the level (hand-built layers)', () => {
       }
       roofs += busy.fillers.length
       const quiet = generateLevel(withLayers({ accents: [1], activity: 0.2 }), { ...DEFAULT_GEN, seed })
-      expect(quiet.fillers).toEqual([])
+      expectSound(quiet, `quiet seed ${seed}`)
+      for (const f of quiet.fillers) expect(busy.fillers.some((b) => b.x0 === f.x0 && b.x1 === f.x1), `seed ${seed} roof at ${f.x0}`).toBe(true)
+      quietRoofs += quiet.fillers.length
     }
     expect(roofs).toBeGreaterThan(SEEDS.length)
+    expect(roofs).toBeGreaterThan(quietRoofs)
   })
 
   it('in a ship corridor the gate gaps follow the vocal melody (higher note, higher gap)', () => {
@@ -229,7 +246,9 @@ describe('instrument cues from a real analysis (synthetic stereo rock song)', ()
     const stereo = inputFor(false)
     const mono = inputFor(true)
     const used = new Set<string>()
-    for (const seed of [1, 2, 3, 4]) {
+    // This song's bass moves on the off-beats while the jumps sit on the kicks, so a bass cue is
+    // rare here (only where a jump falls on an off-beat): 8 seeds make sure it shows up.
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const g = generateLevel(stereo, { ...DEFAULT_GEN, seed })
       expectSound(g, `stereo seed ${seed}`)
       for (const j of g.jumps) if (j.cue) used.add(j.cue)

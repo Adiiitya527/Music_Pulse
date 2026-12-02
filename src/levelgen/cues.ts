@@ -45,13 +45,18 @@ export function bassRestAt(c: Cues, t: number): boolean {
   return !c.layers.bass.notes.some((n) => n.start < t + 0.35 && n.end > t - 0.05)
 }
 
-/** A bass note starting at t (±80 ms) at least 3 semitones above the previous one: the bass steps up. */
+/**
+ * The bass has just stepped up: a note that started in [t − 0.3 s, t + 0.08 s], at least 3
+ * semitones above the previous one, and is still ringing just after t. The window reaches back
+ * because bass lines often move a little before the drum hit the jump sits on (an 8th-note
+ * pickup into the downbeat); requiring the two to coincide almost never matched in rock.
+ */
 export function bassRiseAt(c: Cues, t: number): { end: number } | null {
   if (!c.bassReliable) return null
   const notes = c.layers.bass.notes
   for (let i = 1; i < notes.length; i++) {
     const n = notes[i]!
-    if (Math.abs(n.start - t) <= 0.08 && n.midi >= notes[i - 1]!.midi + 3) return { end: n.end }
+    if (n.start >= t - 0.3 && n.start <= t + 0.08 && n.end > t + 0.1 && n.midi >= notes[i - 1]!.midi + 3) return { end: n.end }
   }
   return null
 }
@@ -66,10 +71,14 @@ export function accentInFlight(c: Cues, t: number): number | null {
   return null
 }
 
-/** A sung phrase starts within ±0.15 s of t. */
+/**
+ * A sung phrase started in [t − 0.5 s, t + 0.15 s]: the first jump after the singer comes in.
+ * Singers often enter on a pickup, off the beat, so the phrase start and the drum hit rarely
+ * line up exactly; this takes the jump that follows the entry instead.
+ */
 export function phraseStartNear(c: Cues, t: number): boolean {
   if (!c.vocalsReliable) return false
-  return c.layers.vocals.phrases.some((p) => Math.abs(p.start - t) <= 0.15)
+  return c.layers.vocals.phrases.some((p) => p.start >= t - 0.5 && p.start <= t + 0.15)
 }
 
 /** Mean guitar activity over [t0, t1] is high (≥ 0.5): busy, sustained guitar. */

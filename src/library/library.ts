@@ -7,7 +7,7 @@ import type { LibraryStore, SongCache, SongMeta } from './db.ts'
  * Cached entries from another version are ignored (and replaced on the next analysis), so
  * nobody plays a stale level after an update.
  */
-export const ANALYSIS_VERSION = 3 // 2: instrument layers + percussive drum bands; 3: instrument-driven levels
+export const ANALYSIS_VERSION = 4 // 2: instrument layers + percussive drum bands; 3: instrument-driven levels; 4: new obstacles in every level
 
 /**
  * The song library: songs the player has dropped in, remembered across visits. Pure logic over
