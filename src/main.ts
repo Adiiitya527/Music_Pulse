@@ -5,7 +5,9 @@ import { bandSpecFor, DEFAULT_ANALYSIS, type AnalysisParams, type AnalysisResult
 import { decodeBytes } from './audio/decode.ts'
 import { makeMetronome } from './audio/metronome.ts'
 import { makeClickSound, Player } from './audio/playback.ts'
-import { TEST_BPM, testLevel } from './game/level.ts'
+import { TEST_BPM, testLevel, type Level } from './game/level.ts'
+import { SHOWCASE_BPM, showcaseLevel } from './game/showcase.ts'
+import { verifyLevel } from './levelgen/verify.ts'
 import { STEP_RATE } from './game/constants.ts'
 import { genInputFrom } from './levelgen/events.ts'
 import { DEFAULT_GEN, type GeneratedLevel } from './levelgen/generate.ts'
@@ -53,6 +55,7 @@ app.innerHTML = `
 
   <div id="menu" class="menu">
     <button id="play-test" class="primary" type="button">▶ Play the test level</button>
+    <button id="play-showcase" class="secondary" type="button">Try the new obstacles</button>
     <span class="muted">A hand-made level on a 120 BPM metronome. Or drop a song above: Pulse analyses it
       and builds a level on its kicks and snares, proven beatable before you play it.</span>
   </div>
@@ -129,7 +132,19 @@ let loading = false
 type Mode = 'menu' | 'game' | 'debug'
 let mode: Mode = 'menu'
 /** id: the song's SHA-256 (library key), or null for the metronome test level. */
-let song: { id: string | null; buffer: AudioBuffer; title: string; generated: GeneratedLevel | null; cues: MusicCues } | null = null
+/**
+ * id: the song's SHA-256 (library key), or null for the built-in levels. `fixedLevel`: a
+ * built-in level (test level, showcase), with `bestKey` for remembering its best in localStorage.
+ */
+let song: {
+  id: string | null
+  buffer: AudioBuffer
+  title: string
+  generated: GeneratedLevel | null
+  cues: MusicCues
+  fixedLevel?: Level
+  bestKey?: string
+} | null = null
 let seed = 1
 /** The song library, or null where IndexedDB isn't available (then the game works without it). */
 let library: Library | null = null
@@ -142,17 +157,16 @@ IdbStore.open()
     library = null
   })
 
-const TEST_BEST_KEY = 'pulse:best:test-level'
-function readTestBest(): number {
+function readBest(key: string): number {
   try {
-    return Number(localStorage.getItem(TEST_BEST_KEY)) || 0
+    return Number(localStorage.getItem(key)) || 0
   } catch {
     return 0
   }
 }
-function writeTestBest(v: number): void {
+function writeBest(key: string, v: number): void {
   try {
-    localStorage.setItem(TEST_BEST_KEY, String(v))
+    localStorage.setItem(key, String(v))
   } catch {
     /* storage blocked: best just isn't remembered */
   }
@@ -190,10 +204,11 @@ function setMode(next: Mode): void {
 async function startGame(): Promise<void> {
   if (!ctx || !song) return
   const current = song
-  const level = current.generated?.level ?? testLevel(current.buffer.duration)
+  const level = current.generated?.level ?? current.fixedLevel ?? testLevel(current.buffer.duration)
   const title = current.generated ? `${current.title} · seed ${seed}` : current.title
   const id = current.id
-  const best = id && library ? bestFor(await library.getMeta(id), seed) : id ? 0 : readTestBest()
+  const bestKey = current.bestKey ?? 'pulse:best:test-level'
+  const best = id && library ? bestFor(await library.getMeta(id), seed) : id ? 0 : readBest(bestKey)
   const levelSeed = seed
   game.start({
     ctx,
@@ -204,7 +219,7 @@ async function startGame(): Promise<void> {
     best,
     onAttemptEnd: (progress, _finished, countsForBest) => {
       if (!id) {
-        if (countsForBest && progress > readTestBest()) writeTestBest(progress)
+        if (countsForBest && progress > readBest(bestKey)) writeBest(bestKey, progress)
         return
       }
       // Practice attempts (from a checkpoint) still count as attempts, but never set a best.
@@ -269,6 +284,24 @@ $('play-test').addEventListener('click', () => {
     title: `Test level · ${TEST_BPM} BPM metronome`,
     generated: null,
     cues: metronomeCues(TEST_BPM, duration),
+  }
+  analysis = null
+  setMode('game')
+})
+$('play-showcase').addEventListener('click', () => {
+  ctx ??= new AudioContext({ latencyHint: 'interactive' })
+  const duration = 72
+  const level = showcaseLevel(duration)
+  // Autoplay replays the verifier's proven solution (covers orb taps).
+  level.solutionEvents = verifyLevel(level).solution
+  song = {
+    id: null,
+    buffer: makeMetronome(ctx, SHOWCASE_BPM, duration),
+    title: `New obstacles · ${SHOWCASE_BPM} BPM metronome`,
+    generated: null,
+    cues: metronomeCues(SHOWCASE_BPM, duration),
+    fixedLevel: level,
+    bestKey: 'pulse:best:showcase',
   }
   analysis = null
   setMode('game')

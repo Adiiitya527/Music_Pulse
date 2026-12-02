@@ -1,5 +1,5 @@
 import { spikeHitbox } from '../game/collision.ts'
-import { DX, JUMP_STEPS, PLAYER_SIZE, SHIP_CEILING, SHIP_MAX_VY } from '../game/constants.ts'
+import { DX, JUMP_STEPS, PAD_THICKNESS, PLAYER_SIZE, SHIP_CEILING, SHIP_MAX_VY } from '../game/constants.ts'
 import { forEachObstacleIn, type Level } from '../game/level.ts'
 import type { PlayerState } from '../game/player.ts'
 import type { EffectFrame } from './effects.ts'
@@ -240,6 +240,56 @@ export class Renderer {
         g.restore()
         return
       }
+      if (o.kind === 'pit') {
+        // A gap cut into the ground, with warning edges.
+        g.fillStyle = COLORS.skyBottom
+        g.fillRect(sx(o.x), gy - 1, o.w * ppb, H - gy + 1)
+        g.fillStyle = COLORS.spikeStroke
+        g.fillRect(sx(o.x), gy - 1, Math.max(2, ppb * 0.05), H - gy + 1)
+        g.fillRect(sx(o.x + o.w) - Math.max(2, ppb * 0.05), gy - 1, Math.max(2, ppb * 0.05), H - gy + 1)
+        return
+      }
+      if (o.kind === 'pad') {
+        // A glowing yellow slab: touch it and it throws you up.
+        const top = sy(o.y + PAD_THICKNESS)
+        g.fillStyle = '#f5d33d'
+        g.fillRect(sx(o.x) + ppb * 0.05, top, o.w * ppb - ppb * 0.1, PAD_THICKNESS * ppb)
+        if (glow) {
+          g.save()
+          g.globalCompositeOperation = 'lighter'
+          g.fillStyle = `rgba(245,211,61,${0.25 + 0.25 * fx.beat})`
+          g.fillRect(sx(o.x), top - ppb * 0.6, o.w * ppb, ppb * 0.6)
+          g.restore()
+        }
+        return
+      }
+      if (o.kind === 'orb') {
+        // A ring in mid-air: tap while touching it to jump again. Dim once used.
+        const used = v.state.lastOrbX >= o.x
+        const cx = sx(o.x + o.w / 2)
+        const cy = sy(o.y + o.h / 2)
+        const r = ppb * 0.42
+        g.save()
+        if (glow && !used) {
+          g.globalCompositeOperation = 'lighter'
+          g.fillStyle = `rgba(245,211,61,${0.18 + 0.2 * fx.beat})`
+          g.beginPath()
+          g.arc(cx, cy, r * 1.6, 0, 2 * Math.PI)
+          g.fill()
+          g.globalCompositeOperation = 'source-over'
+        }
+        g.strokeStyle = used ? 'rgba(245,211,61,0.3)' : '#f5d33d'
+        g.lineWidth = Math.max(2, ppb * 0.1)
+        g.beginPath()
+        g.arc(cx, cy, r, 0, 2 * Math.PI)
+        g.stroke()
+        g.fillStyle = used ? 'rgba(245,211,61,0.1)' : 'rgba(245,211,61,0.35)'
+        g.beginPath()
+        g.arc(cx, cy, r * 0.55, 0, 2 * Math.PI)
+        g.fill()
+        g.restore()
+        return
+      }
       if (o.kind === 'portal') {
         // A tall glowing gate: cyan into a ship, amber back to a cube.
         const color = o.mode === 'ship' ? '76,194,255' : '245,184,61'
@@ -262,7 +312,9 @@ export class Renderer {
         g.fillStyle = COLORS.spikeFill
         g.strokeStyle = COLORS.spikeStroke
         g.lineWidth = lw
-        spikePath(g, sx(o.x), sy(o.y), sx(o.x + o.w), sy(o.y + o.h), lw)
+        // A hanging spike points down: its base is the top of the cell.
+        if (o.flip) spikePath(g, sx(o.x), sy(o.y + o.h), sx(o.x + o.w), sy(o.y), lw)
+        else spikePath(g, sx(o.x), sy(o.y), sx(o.x + o.w), sy(o.y + o.h), lw)
         g.fill()
         g.stroke()
         if (v.showHitboxes) {
@@ -286,7 +338,8 @@ export class Renderer {
           g.strokeRect(sx(o.x), sy(o.y + o.h), o.w * ppb, o.h * ppb)
         } else if (o.kind === 'spike') {
           g.strokeStyle = `rgba(255,107,94,${alpha})`
-          spikePath(g, sx(o.x), sy(o.y), sx(o.x + o.w), sy(o.y + o.h), lw)
+          if (o.flip) spikePath(g, sx(o.x), sy(o.y + o.h), sx(o.x + o.w), sy(o.y), lw)
+          else spikePath(g, sx(o.x), sy(o.y), sx(o.x + o.w), sy(o.y + o.h), lw)
           g.stroke()
         }
       })
@@ -364,10 +417,11 @@ export class Renderer {
   }
 }
 
-function spikePath(g: CanvasRenderingContext2D, left: number, bottom: number, right: number, top: number, lw: number): void {
+/** Triangle with its base along y = `base` and its apex at y = `apex` (screen coordinates). */
+function spikePath(g: CanvasRenderingContext2D, left: number, base: number, right: number, apex: number, lw: number): void {
   g.beginPath()
-  g.moveTo(left + lw / 2, bottom)
-  g.lineTo((left + right) / 2, top + lw)
-  g.lineTo(right - lw / 2, bottom)
+  g.moveTo(left + lw / 2, base)
+  g.lineTo((left + right) / 2, apex + Math.sign(base - apex) * lw)
+  g.lineTo(right - lw / 2, base)
   g.closePath()
 }
