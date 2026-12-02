@@ -2,10 +2,10 @@
  * Player state. Everything the physics needs, nothing else, and only numbers and booleans,
  * so a state can be copied, compared bit-for-bit in tests, and interpolated for rendering.
  *
- * Modes: only 'cube' exists in Milestone 3. The field is here so ship mode (Milestone 5) can
- * be added as another branch in physics.step without changing the state shape.
+ * Modes: 'cube' (jumps) and 'ship' (flies while held). Portals in the level switch between
+ * them; physics.step branches on the mode.
  */
-export type PlayerMode = 'cube'
+export type PlayerMode = 'cube' | 'ship'
 
 export interface PlayerState {
   /** Physics steps completed. The state describes time step / STEP_RATE. */

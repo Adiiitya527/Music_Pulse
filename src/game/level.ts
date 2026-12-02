@@ -1,12 +1,17 @@
 import { SPEED } from './constants.ts'
+import type { InputEvent } from './physics.ts'
+import type { PlayerMode } from './player.ts'
 
 /**
  * A level is a list of obstacles in world units (blocks), sorted by x. The ground is y = 0.
  * Because the player runs at constant speed, x = SPEED · t: an obstacle at x is reached at
  * song time x / SPEED.
  */
-/** 'deco' is visual only: drawn, but ignored by the physics. */
-export type ObstacleKind = 'spike' | 'block' | 'deco'
+/**
+ * 'deco' is visual only: drawn, but ignored by the physics.
+ * 'portal' doesn't collide either; passing through it switches the player to `mode`.
+ */
+export type ObstacleKind = 'spike' | 'block' | 'deco' | 'portal'
 
 export interface Obstacle {
   kind: ObstacleKind
@@ -16,6 +21,8 @@ export interface Obstacle {
   y: number
   w: number
   h: number
+  /** Portals only: the mode the player switches to. */
+  mode?: PlayerMode
 }
 
 export interface Level {
@@ -25,14 +32,37 @@ export interface Level {
   length: number
   /** Widest obstacle, so a query by x knows how far back to look. */
   maxWidth: number
-  /** Optional known-good jump times (seconds) for autoplay and tests. */
+  /** Optional known-good jump times (seconds) for autoplay and tests (cube-only levels). */
   solution?: number[]
+  /** Optional known-good input events (presses and releases by step): covers ship flying too. */
+  solutionEvents?: InputEvent[]
+  /** x ranges flown in ship mode (between a ship portal and the next cube portal), for drawing. */
+  shipSpans?: [number, number][]
 }
 
 export function makeLevel(obstacles: Obstacle[], length: number, solution?: number[]): Level {
   const sorted = [...obstacles].sort((a, b) => a.x - b.x || a.y - b.y)
   const maxWidth = sorted.reduce((m, o) => Math.max(m, o.w), 0)
-  return { obstacles: sorted, length, maxWidth, solution }
+  const level: Level = { obstacles: sorted, length, maxWidth, solution }
+  const spans = shipSpansOf(sorted)
+  if (spans.length) level.shipSpans = spans
+  return level
+}
+
+/** Pairs each ship portal with the next cube portal (or the level end). */
+export function shipSpansOf(sorted: Obstacle[]): [number, number][] {
+  const spans: [number, number][] = []
+  let start: number | null = null
+  for (const o of sorted) {
+    if (o.kind !== 'portal') continue
+    if (o.mode === 'ship' && start === null) start = o.x
+    else if (o.mode === 'cube' && start !== null) {
+      spans.push([start, o.x + o.w])
+      start = null
+    }
+  }
+  if (start !== null) spans.push([start, Infinity])
+  return spans
 }
 
 /** Index of the first obstacle that could overlap [x0, ∞): binary search on x − maxWidth. */

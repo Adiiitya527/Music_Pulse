@@ -1,5 +1,14 @@
 import { overlaps, obstacleBox, spikeHitbox } from './collision.ts'
-import { DX, GRAVITY_STEP, JUMP_STEPS, JUMP_VELOCITY_STEP, PLAYER_SIZE } from './constants.ts'
+import {
+  DX,
+  GRAVITY_STEP,
+  JUMP_STEPS,
+  JUMP_VELOCITY_STEP,
+  PLAYER_SIZE,
+  SHIP_ACCEL,
+  SHIP_CEILING,
+  SHIP_MAX_VY,
+} from './constants.ts'
 import { firstObstacleFrom, type Level } from './level.ts'
 import { initialState, type PlayerState } from './player.ts'
 
@@ -15,76 +24,107 @@ export const LAND_TOLERANCE = 205 / 2048 // ≈ 0.1 block
  * Math.random, so the same (state, held, level) always gives the same result. The game loop and
  * the level verifier both call exactly this function.
  *
- * `held`: whether the jump button is down during this step.
+ * `held`: whether the button is down during this step.
  *
- * Order within a step:
+ * Cube:
  *   1. jump if on the ground and the button is held (holding = re-jump on every landing)
  *   2. gravity, then move:  vy ← vy − g,  y ← y + vy,  x ← (step + 1)·DX
  *   3. blocks: landing on top snaps y to the top; any other overlap (side, underside) kills
  *   4. ground: y ≤ 0 → y = 0
+ * Ship:
+ *   1. vy ← clamp(vy ± SHIP_ACCEL, ±SHIP_MAX_VY)  (+ while held, − while released), y ← y + vy
+ *   2. floor (y = 0) and ceiling (y = SHIP_CEILING − 1) stop the ship; sliding along them is safe
+ *   3. any overlap with a block kills (no landing on platforms in a ship)
+ * Both:
  *   5. spikes: overlap with a spike's hitbox kills
- *   6. reaching level.length finishes the level
+ *   6. portals: overlapping one switches the mode, effective from the next step
+ *   7. reaching level.length finishes the level
  */
 export function step(s: PlayerState, held: boolean, level: Level): PlayerState {
   if (s.dead || s.finished) return s
 
-  let vy = s.vy
-  let onGround = s.onGround
-  if (onGround && held) {
-    vy = JUMP_VELOCITY_STEP
-    onGround = false
-  }
-
-  vy -= GRAVITY_STEP
-  let y = s.y + vy
   const nextStep = s.step + 1
   const x = nextStep * DX // computed from the step count, never accumulated → no drift
-  const prevY = s.y
-  onGround = false
-  let dead = false
+  const x1 = x + PLAYER_SIZE
 
-  // Obstacles that can touch the cube this step: obs[first … end) (sorted by x). Iterated directly,
-  // with no arrays or closures, because the level verifier calls this millions of times.
+  // Obstacles that can touch the player this step: obs[first … end) (sorted by x). Iterated
+  // directly, with no arrays or closures, because the level verifier calls this millions of times.
   // Decorations ('deco') are visual only and skipped everywhere.
   const obs = level.obstacles
   const first = firstObstacleFrom(level, x)
-  const x1 = x + PLAYER_SIZE
   let end = first
   while (end < obs.length && obs[end]!.x < x1) end++
 
-  // Blocks, phase 1: find the highest block we can land on.
-  for (let i = first; i < end; i++) {
-    const b = obs[i]!
-    if (b.kind !== 'block' || b.x + b.w <= x) continue
-    const top = b.y + b.h
-    if (!(y < top && y + PLAYER_SIZE > b.y)) continue // no vertical overlap
-    if (vy <= 0 && prevY >= top - LAND_TOLERANCE && top > y) {
+  let vy = s.vy
+  let y: number
+  let onGround = false
+  let dead = false
+
+  if (s.mode === 'ship') {
+    vy += held ? SHIP_ACCEL : -SHIP_ACCEL
+    if (vy > SHIP_MAX_VY) vy = SHIP_MAX_VY
+    if (vy < -SHIP_MAX_VY) vy = -SHIP_MAX_VY
+    y = s.y + vy
+    if (y <= 0) {
+      y = 0
+      if (vy < 0) vy = 0
+      onGround = true
+    }
+    const top = SHIP_CEILING - PLAYER_SIZE
+    if (y >= top) {
       y = top
+      if (vy > 0) vy = 0
+    }
+    for (let i = first; i < end; i++) {
+      const b = obs[i]!
+      if (b.kind === 'block' && overlaps({ x0: x, x1, y0: y, y1: y + PLAYER_SIZE }, obstacleBox(b))) dead = true
+    }
+  } else {
+    if (s.onGround && held) vy = JUMP_VELOCITY_STEP
+    vy -= GRAVITY_STEP
+    y = s.y + vy
+    const prevY = s.y
+
+    // Blocks, phase 1: find the highest block we can land on.
+    for (let i = first; i < end; i++) {
+      const b = obs[i]!
+      if (b.kind !== 'block' || b.x + b.w <= x) continue
+      const top = b.y + b.h
+      if (!(y < top && y + PLAYER_SIZE > b.y)) continue // no vertical overlap
+      if (vy <= 0 && prevY >= top - LAND_TOLERANCE && top > y) {
+        y = top
+        vy = 0
+        onGround = true
+      }
+    }
+    // Blocks, phase 2: after snapping onto the best top, any remaining overlap is a crash.
+    for (let i = first; i < end; i++) {
+      const b = obs[i]!
+      if (b.kind === 'block' && overlaps({ x0: x, x1, y0: y, y1: y + PLAYER_SIZE }, obstacleBox(b))) dead = true
+    }
+
+    if (y <= 0) {
+      y = 0
       vy = 0
       onGround = true
     }
   }
-  // Blocks, phase 2: after snapping onto the best top, any remaining overlap is a crash.
-  for (let i = first; i < end; i++) {
-    const b = obs[i]!
-    if (b.kind === 'block' && overlaps({ x0: x, x1, y0: y, y1: y + PLAYER_SIZE }, obstacleBox(b))) dead = true
-  }
 
-  if (y <= 0) {
-    y = 0
-    vy = 0
-    onGround = true
-  }
-
+  let mode = s.mode
   for (let i = first; i < end; i++) {
-    const sp = obs[i]!
-    if (sp.kind === 'spike' && overlaps({ x0: x, x1, y0: y, y1: y + PLAYER_SIZE }, spikeHitbox(sp))) dead = true
+    const o = obs[i]!
+    if (o.kind === 'spike' && overlaps({ x0: x, x1, y0: y, y1: y + PLAYER_SIZE }, spikeHitbox(o))) dead = true
+    else if (o.kind === 'portal' && o.mode && o.x + o.w > x) mode = o.mode
+  }
+  if (mode === 'ship' && s.mode === 'cube') {
+    // Entering a ship: keep the vertical speed, but within the ship's limits.
+    vy = Math.max(-SHIP_MAX_VY, Math.min(SHIP_MAX_VY, vy))
   }
 
   // Visual rotation bookkeeping: 180° per full jump; land on the nearest face.
   let airSteps = s.airSteps
   let quarterTurns = s.quarterTurns
-  if (onGround) {
+  if (onGround || mode === 'ship') {
     if (airSteps > 0) quarterTurns = (quarterTurns + Math.round((2 * airSteps) / JUMP_STEPS)) % 4
     airSteps = 0
   } else {
@@ -96,10 +136,11 @@ export function step(s: PlayerState, held: boolean, level: Level): PlayerState {
     x,
     y,
     vy,
-    onGround,
+    // A cube that just left a ship is airborne until it lands.
+    onGround: mode === 'cube' && s.mode === 'ship' ? onGround && y === 0 && vy === 0 : onGround,
     dead,
     finished: !dead && x >= level.length,
-    mode: s.mode,
+    mode,
     airSteps,
     quarterTurns,
   }

@@ -51,3 +51,17 @@ export const PLAYER_SIZE = 1
  * feel unfair, near-misses feel great.
  */
 export const SPIKE_HITBOX = { x0: 0.3, x1: 0.7, y0: 0, y1: 0.55 }
+
+// ── Ship mode ────────────────────────────────────────────────────────────────────────────────
+// Hold to thrust up, release to fall. Per step: vy ← clamp(vy ± SHIP_ACCEL, ±SHIP_MAX_VY),
+// y ← y + vy. Both constants are dyadic (multiples of 1/1024), so like the cube, every ship
+// position and velocity is exact in floating point and replays are bit-identical.
+
+/** Vertical acceleration per step², both thrusting (held) and falling (released). ≈ 57.6 blocks/s². */
+export const SHIP_ACCEL = 1 / 1024
+
+/** Maximum vertical speed in blocks/step (= 11.25 blocks/s). Reached after 48 steps (0.2 s). */
+export const SHIP_MAX_VY = 3 / 64
+
+/** In ship mode the play area is bounded: floor at y = 0, ceiling at y = SHIP_CEILING (both safe to slide on). */
+export const SHIP_CEILING = 7

@@ -6,5 +6,7 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // Analysis and level-verification tests do real DSP and search: give them room.
+    testTimeout: 30_000,
   },
 })
