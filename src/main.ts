@@ -2,13 +2,17 @@ import './style.css'
 import { analyzeInWorker, generateInWorker } from './analysis/client.ts'
 import { pickBandOnsets, type BandOnsets } from './analysis/onset.ts'
 import { DEFAULT_ANALYSIS, type AnalysisParams, type AnalysisResult } from './analysis/pipeline.ts'
-import { decodeFile } from './audio/decode.ts'
+import { decodeBytes } from './audio/decode.ts'
 import { makeMetronome } from './audio/metronome.ts'
 import { makeClickSound, Player } from './audio/playback.ts'
 import { TEST_BPM, testLevel } from './game/level.ts'
 import { STEP_RATE } from './game/constants.ts'
 import { genInputFrom } from './levelgen/events.ts'
 import { DEFAULT_GEN, type GeneratedLevel } from './levelgen/generate.ts'
+import { IdbStore } from './library/db.ts'
+import { sha256Hex } from './library/hash.ts'
+import { bestFor, Library } from './library/library.ts'
+import { metronomeCues, type MusicCues } from './render/effects.ts'
 import { GameScreen } from './ui/game.ts'
 import { DebugView, formatTime, sectionColor, type DebugBand } from './ui/debug.ts'
 import { setupDropzone } from './ui/dropzone.ts'
@@ -27,7 +31,7 @@ const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="top">
     <h1>Pulse</h1>
-    <span class="tag">Milestone 5a · ship mode</span>
+    <span class="tag">Milestone 5 · feel, visuals & library</span>
   </header>
 
   <label class="dropzone" id="dropzone" tabindex="0">
@@ -41,6 +45,14 @@ app.innerHTML = `
     <span class="muted">A hand-made level on a 120 BPM metronome. Or drop a song above: Pulse analyses it
       and builds a level on its kicks and snares, proven beatable before you play it.</span>
   </div>
+
+  <section id="library" class="library" hidden>
+    <div class="library-head">
+      <h2>Your songs</h2>
+      <span id="storage" class="muted"></span>
+    </div>
+    <ul id="song-list" class="song-list"></ul>
+  </section>
 
   <div id="progress" hidden></div>
   <p id="error" class="error" hidden></p>
@@ -105,8 +117,44 @@ const clickEnabled: Record<string, boolean> = { low: false, mid: false, high: fa
 let loading = false
 type Mode = 'menu' | 'game' | 'debug'
 let mode: Mode = 'menu'
-let song: { buffer: AudioBuffer; title: string; generated: GeneratedLevel | null } | null = null
+/** id: the song's SHA-256 (library key), or null for the metronome test level. */
+let song: { id: string | null; buffer: AudioBuffer; title: string; generated: GeneratedLevel | null; cues: MusicCues } | null = null
 let seed = 1
+/** The song library, or null where IndexedDB isn't available (then the game works without it). */
+let library: Library | null = null
+IdbStore.open()
+  .then((store) => {
+    library = new Library(store)
+    void refreshLibrary()
+  })
+  .catch(() => {
+    library = null
+  })
+
+const TEST_BEST_KEY = 'pulse:best:test-level'
+function readTestBest(): number {
+  try {
+    return Number(localStorage.getItem(TEST_BEST_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+function writeTestBest(v: number): void {
+  try {
+    localStorage.setItem(TEST_BEST_KEY, String(v))
+  } catch {
+    /* storage blocked: best just isn't remembered */
+  }
+}
+
+/** Beats, kicks and sections from the analysis, for the beat-reactive visuals. */
+function cuesFrom(r: AnalysisResult): MusicCues {
+  return {
+    beats: r.beats,
+    kicks: r.onsets.bands.find((b) => b.name === 'low')?.times ?? new Float32Array(0),
+    sections: r.sections.sections.map((x) => ({ start: x.start, end: x.end, label: x.label, highEnergy: x.highEnergy })),
+  }
+}
 const game = new GameScreen($('game'))
 
 /** Switches screens. Only one thing may play audio at a time, so leaving a screen stops it. */
@@ -124,25 +172,104 @@ function setMode(next: Mode): void {
   $('dropzone').classList.toggle('compact', next !== 'menu')
   // A focused button would also react to Space, which is the jump key.
   ;(document.activeElement as HTMLElement | null)?.blur()
-  if (next === 'game' && ctx && song) {
-    const level = song.generated?.level ?? testLevel(song.buffer.duration)
-    const title = song.generated ? `${song.title} · seed ${seed}` : song.title
-    game.start({ ctx, buffer: song.buffer, level, title })
+  if (next === 'game' && ctx && song) void startGame()
+  if (next === 'menu') void refreshLibrary()
+}
+
+async function startGame(): Promise<void> {
+  if (!ctx || !song) return
+  const current = song
+  const level = current.generated?.level ?? testLevel(current.buffer.duration)
+  const title = current.generated ? `${current.title} · seed ${seed}` : current.title
+  const id = current.id
+  const best = id && library ? bestFor(await library.getMeta(id), seed) : id ? 0 : readTestBest()
+  const levelSeed = seed
+  game.start({
+    ctx,
+    buffer: current.buffer,
+    level,
+    title,
+    cues: current.cues,
+    best,
+    onAttemptEnd: (progress) => {
+      if (!id) {
+        if (progress > readTestBest()) writeTestBest(progress)
+        return
+      }
+      void library?.recordAttempt(id, levelSeed, progress)
+    },
+  })
+}
+
+/** The menu's song list: most recently played first, with BPM, length, best and attempts. */
+async function refreshLibrary(): Promise<void> {
+  const lib = library
+  const section = $('library')
+  if (!lib) {
+    section.hidden = true
+    return
   }
+  const songs = await lib.list()
+  section.hidden = songs.length === 0
+  const list = $('song-list')
+  list.innerHTML = ''
+  for (const m of songs) {
+    const li = document.createElement('li')
+    li.className = 'song'
+    const best = bestFor(m, m.seed)
+    li.innerHTML = `
+      <button type="button" class="song-play" title="Play">▶</button>
+      <div class="song-info">
+        <div class="song-title"></div>
+        <div class="muted song-meta">${m.bpm.toFixed(0)} BPM · ${formatTime(m.duration)} · best ${Math.round(best * 100)}% · ${m.attempts} attempt${m.attempts === 1 ? '' : 's'} · ${timeAgo(m.lastPlayed)}</div>
+      </div>
+      <button type="button" class="song-delete" title="Remove from library" aria-label="Remove from library">✕</button>`
+    li.querySelector('.song-title')!.textContent = m.name
+    li.querySelector('.song-play')!.addEventListener('click', async () => {
+      const blob = await lib.getFile(m.id)
+      if (blob) void loadFile(blob, m.name)
+    })
+    li.querySelector('.song-delete')!.addEventListener('click', async () => {
+      if (!confirm(`Remove "${m.name}" from your library? (The file on your disk is not touched.)`)) return
+      await lib.delete(m.id)
+      void refreshLibrary()
+    })
+    list.append(li)
+  }
+  const est = await navigator.storage?.estimate?.().catch(() => undefined)
+  $('storage').textContent = est?.usage ? `${(est.usage / 1e6).toFixed(1)} MB used in this browser` : ''
+}
+
+function timeAgo(t: number): string {
+  const s = (Date.now() - t) / 1000
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.round(s / 60)} min ago`
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`
+  return `${Math.round(s / 86400)} days ago`
 }
 
 $('play-test').addEventListener('click', () => {
   ctx ??= new AudioContext({ latencyHint: 'interactive' })
   const duration = 64
-  song = { buffer: makeMetronome(ctx, TEST_BPM, duration), title: `Test level · ${TEST_BPM} BPM metronome`, generated: null }
+  song = {
+    id: null,
+    buffer: makeMetronome(ctx, TEST_BPM, duration),
+    title: `Test level · ${TEST_BPM} BPM metronome`,
+    generated: null,
+    cues: metronomeCues(TEST_BPM, duration),
+  }
   analysis = null
   setMode('game')
 })
 $('to-game').addEventListener('click', () => setMode('game'))
 
-setupDropzone($('dropzone'), $<HTMLInputElement>('file-input'), (file) => void loadFile(file))
+setupDropzone($('dropzone'), $<HTMLInputElement>('file-input'), (file) => void loadFile(file, file.name))
 
-async function loadFile(file: File): Promise<void> {
+/**
+ * Loads a song: hash → library cache? → decode → (analyse + generate, if not cached) → play.
+ * A song from the library (or the same file dropped again) skips the analysis entirely.
+ */
+async function loadFile(file: Blob, name: string): Promise<void> {
   if (loading) return
   loading = true
   $('error').hidden = true
@@ -151,16 +278,41 @@ async function loadFile(file: File): Promise<void> {
     // Created on first use. Dropping a file may not count as a user gesture, so the context
     // can start "suspended"; Player.play() resumes it on the Play click.
     ctx ??= new AudioContext({ latencyHint: 'interactive' })
-    progress.show(`Decoding ${file.name}`, null)
-    const decoded = await decodeFile(file, ctx)
-    progress.show('Spectral analysis', 0)
-    const { result, generated, genError, elapsedMs } = await analyzeInWorker(
-      decoded.mono, // transferred to the worker; don't touch it afterwards
-      decoded.sampleRate,
-      params,
-      { ...DEFAULT_GEN, seed },
-      (stage, fraction) => progress.show(stage, fraction),
-    )
+    progress.show(`Reading ${name}`, null)
+    const bytes = await file.arrayBuffer()
+    // Hash before decoding: decodeAudioData takes ownership of (detaches) the buffer.
+    const id = await sha256Hex(bytes)
+    const cached = library ? await library.getCache(id).catch(() => undefined) : undefined
+    progress.show(`Decoding ${name}`, null)
+    const decoded = await decodeBytes(bytes, ctx)
+
+    let result: AnalysisResult
+    let generated: GeneratedLevel | null
+    let genError: string | undefined
+    let elapsedMs = 0
+    if (cached) {
+      result = cached.analysis
+      generated = cached.generated
+      seed = cached.seed
+    } else {
+      seed = (await library?.getMeta(id))?.seed ?? 1
+      progress.show('Spectral analysis', 0)
+      ;({ result, generated, genError, elapsedMs } = await analyzeInWorker(
+        decoded.mono, // transferred to the worker; don't touch it afterwards
+        decoded.sampleRate,
+        params,
+        { ...DEFAULT_GEN, seed },
+        (stage, fraction) => progress.show(stage, fraction),
+      ))
+      if (library) {
+        await library
+          .saveSong({ id, name, file, duration: decoded.duration, analysis: result, generated, seed })
+          .catch((e) => console.warn('Library: could not save song', e))
+        // Ask the browser not to evict the library under storage pressure (it may say no).
+        void navigator.storage?.persist?.().catch(() => false)
+      }
+    }
+    await library?.touch(id).catch(() => undefined)
     analysis = result
     if (genError) {
       $('error').textContent = `Level generation failed (${genError}); playing the test level instead.`
@@ -173,7 +325,7 @@ async function loadFile(file: File): Promise<void> {
     player.userOffset = Number($<HTMLInputElement>('offset').value) / 1000
     player.onEnded = updatePlayButton
 
-    $('song-name').textContent = file.name
+    $('song-name').textContent = name
     $('duration').textContent = formatTime(decoded.duration)
     const lat = player.latencyInfo()
     const alt = result.tempo.candidates
@@ -186,7 +338,7 @@ async function loadFile(file: File): Promise<void> {
     $('stats').innerHTML = [
       `<strong>${result.bpm.toFixed(1)} BPM</strong>${result.tempo.folded ? ' (folded)' : ''} · alt ${alt}`,
       `${result.beats.length} beats · ${result.sections.sections.length} sections`,
-      `<span title="${timings}">analysis ${(elapsedMs / 1000).toFixed(2)} s</span>`,
+      cached ? 'analysis: from library' : `<span title="${timings}">analysis ${(elapsedMs / 1000).toFixed(2)} s</span>`,
       `${decoded.sampleRate} Hz · hop ${((params.stft.hopSize / decoded.sampleRate) * 1000).toFixed(1)} ms`,
       `output latency ${(lat.output * 1000).toFixed(0)} ms (base ${(lat.base * 1000).toFixed(0)} ms)`,
     ]
@@ -199,14 +351,14 @@ async function loadFile(file: File): Promise<void> {
     buildSectionList()
     debugView.onSeek = (t) => void player?.seek(t)
     progress.hide()
-    song = { buffer: decoded.buffer, title: file.name, generated }
+    song = { id, buffer: decoded.buffer, title: name, generated, cues: cuesFrom(result) }
     showLevel(generated)
     updatePlayButton()
     setMode('game')
   } catch (err) {
     progress.hide()
     const msg = err instanceof Error ? err.message : String(err)
-    $('error').textContent = `Couldn't load "${file.name}": ${msg}`
+    $('error').textContent = `Couldn't load "${name}": ${msg}`
     $('error').hidden = false
   } finally {
     loading = false
@@ -275,6 +427,7 @@ async function regenerate(): Promise<void> {
   try {
     song.generated = await generateInWorker(genInputFrom(analysis), { ...DEFAULT_GEN, seed })
     showLevel(song.generated)
+    if (song.id) await library?.saveLevel(song.id, analysis, song.generated, seed).catch(() => undefined)
   } catch (err) {
     $('level-stats').textContent = `generation failed: ${err instanceof Error ? err.message : String(err)}`
   } finally {

@@ -1,8 +1,11 @@
 import { Player } from '../audio/playback.ts'
-import { STEP_RATE } from '../game/constants.ts'
+import { PLAYER_SIZE, STEP_RATE } from '../game/constants.ts'
 import { attachJumpInput } from '../game/input.ts'
 import type { Level } from '../game/level.ts'
 import { GameLoop } from '../game/loop.ts'
+import type { PlayerState } from '../game/player.ts'
+import { effectsAt, type MusicCues } from '../render/effects.ts'
+import { ParticlePool } from '../render/particles.ts'
 import { Renderer } from '../render/renderer.ts'
 import { formatTime } from './debug.ts'
 
@@ -16,45 +19,81 @@ import { formatTime } from './debug.ts'
  *                      └──reach end──▶ finished ──press──▶ playing (attempt 1)
  *
  * Each frame: read the *heard* song time from the audio clock, advance physics to it, draw.
+ * Effects and particles are computed from song time and from changes in player state between
+ * frames; they're visual only and never feed back into the game.
  */
 type Phase = 'ready' | 'playing' | 'paused' | 'dead' | 'finished'
 
 const RESPAWN_MS = 700
+/** Auto-quality: drop to 'low' if the frame rate stays under this for LOW_FPS_WINDOWS × 0.5 s. */
+const LOW_FPS = 50
+const LOW_FPS_WINDOWS = 4
 
 export interface GameStartOptions {
   ctx: AudioContext
   buffer: AudioBuffer
   level: Level
   title: string
+  /** Beats, kicks and sections for the beat-reactive visuals. */
+  cues: MusicCues | null
+  /** Best progress so far on this level (0…1). */
+  best: number
+  /** Called when an attempt ends (crash or finish), except autoplay runs. */
+  onAttemptEnd?: (progress: number, finished: boolean) => void
 }
 
 export class GameScreen {
   private readonly canvas: HTMLCanvasElement
   private readonly overlay: HTMLElement
-  private readonly hud: { attempt: HTMLElement; progress: HTMLElement; time: HTMLElement; fps: HTMLElement; title: HTMLElement }
+  private readonly hud: {
+    attempt: HTMLElement
+    progress: HTMLElement
+    best: HTMLElement
+    time: HTMLElement
+    fps: HTMLElement
+    title: HTMLElement
+  }
   private readonly renderer: Renderer
+  private readonly particles = new ParticlePool(600)
   private player: Player | null = null
   private level: Level | null = null
   private loop: GameLoop | null = null
+  private cues: MusicCues | null = null
+  private onAttemptEnd: GameStartOptions['onAttemptEnd']
   private phase: Phase = 'ready'
   private attempt = 0
+  private best = 0
+  private newBest = false
   private deathAt = 0
   private detachInput: (() => void) | null = null
   private raf = 0
   private autoplay = false
+  /** Autoplay was on at some point this attempt: don't count it as a real run. */
+  private autoplayUsed = false
   private autoplayNext = 0
   private showHitboxes = false
+  private reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+  private lastFrame = 0
+  private seen: PlayerState | null = null
   private fpsFrames = 0
   private fpsSince = 0
+  private slowWindows = 0
   private readonly onVisibility = () => {
     if (document.hidden && this.phase === 'playing') this.pause()
   }
   private readonly onKey = (e: KeyboardEvent) => {
     if (e.code === 'KeyA') {
       this.autoplay = !this.autoplay
+      if (this.autoplay) this.autoplayUsed = true
       this.updateOverlay()
     } else if (e.code === 'KeyH') {
       this.showHitboxes = !this.showHitboxes
+    } else if (e.code === 'KeyM') {
+      this.reduceMotion = !this.reduceMotion
+      this.updateOverlay()
+    } else if (e.code === 'KeyQ') {
+      this.renderer.setQuality(this.renderer.getQuality() === 'high' ? 'low' : 'high')
+      this.slowWindows = 0
     }
   }
 
@@ -63,7 +102,7 @@ export class GameScreen {
       <div class="game-bar">
         <span class="game-title"></span>
         <span class="hud-attempt"></span>
-        <div class="hud-progress" aria-label="Level progress"><div></div></div>
+        <div class="hud-progress" aria-label="Level progress"><div class="fill"></div><div class="best" title="Best"></div></div>
         <span class="hud-time"></span>
         <span class="hud-fps muted"></span>
       </div>
@@ -76,7 +115,8 @@ export class GameScreen {
     this.hud = {
       title: root.querySelector('.game-title')!,
       attempt: root.querySelector('.hud-attempt')!,
-      progress: root.querySelector('.hud-progress > div')!,
+      progress: root.querySelector('.hud-progress > .fill')!,
+      best: root.querySelector('.hud-progress > .best')!,
       time: root.querySelector('.hud-time')!,
       fps: root.querySelector('.hud-fps')!,
     }
@@ -89,8 +129,13 @@ export class GameScreen {
     this.player.setClickTracks([])
     this.level = opts.level
     this.loop = new GameLoop(opts.level)
+    this.cues = opts.cues
+    this.best = opts.best
+    this.onAttemptEnd = opts.onAttemptEnd
     this.attempt = 0
     this.phase = 'ready'
+    this.seen = null
+    this.particles.clear()
     this.hud.title.textContent = opts.title
     this.detachInput = attachJumpInput(this.canvas.parentElement!, {
       onPress: (t) => this.onPress(t),
@@ -99,7 +144,7 @@ export class GameScreen {
     document.addEventListener('visibilitychange', this.onVisibility)
     window.addEventListener('keydown', this.onKey)
     this.updateOverlay()
-    this.fpsSince = performance.now()
+    this.fpsSince = this.lastFrame = performance.now()
     const frame = () => {
       this.frame()
       this.raf = requestAnimationFrame(frame)
@@ -147,6 +192,9 @@ export class GameScreen {
     this.attempt++
     this.loop = new GameLoop(this.level)
     this.autoplayNext = 0
+    this.autoplayUsed = this.autoplay
+    this.newBest = false
+    this.seen = null
     this.phase = 'playing'
     this.updateOverlay()
     await this.player.seek(0)
@@ -159,12 +207,24 @@ export class GameScreen {
     this.updateOverlay()
   }
 
+  /** Records the end of an attempt: best progress, "new best", and the callback for the library. */
+  private endAttempt(progress: number, finished: boolean): void {
+    if (this.autoplayUsed) return
+    if (progress > this.best + 1e-9) {
+      this.newBest = this.best > 0 || progress > 0.05
+      this.best = progress
+    }
+    this.onAttemptEnd?.(progress, finished)
+  }
+
   private frame(): void {
     const player = this.player
     const loop = this.loop
     const level = this.level
     if (!player || !loop || !level) return
     const now = performance.now()
+    const dt = Math.min(0.05, (now - this.lastFrame) / 1000)
+    this.lastFrame = now
     const t = player.currentTime()
 
     if (this.phase === 'playing') {
@@ -174,30 +234,89 @@ export class GameScreen {
         player.pause()
         this.phase = 'dead'
         this.deathAt = now
+        this.endAttempt(Math.min(1, loop.state.x / level.length), false)
         this.updateOverlay()
       } else if (loop.state.finished || (!player.isPlaying && t >= player.duration - 0.05)) {
         player.pause()
         this.phase = 'finished'
+        this.endAttempt(1, true)
         this.updateOverlay()
       }
     } else if (this.phase === 'dead' && now - this.deathAt > RESPAWN_MS) {
       void this.startAttempt()
     }
 
+    this.spawnParticles(loop.state)
+    this.particles.update(dt)
+
     const flash = this.phase === 'dead' ? Math.max(0, 1 - (now - this.deathAt) / RESPAWN_MS) : 0
     const alpha = this.phase === 'playing' ? loop.alpha(t) : 1
-    this.renderer.draw({ prev: loop.prev, state: loop.state, alpha, level, flash, showHitboxes: this.showHitboxes })
+    const fx = effectsAt(this.cues, this.phase === 'playing' ? t : -1, this.reduceMotion)
+    this.renderer.draw({
+      prev: loop.prev,
+      state: loop.state,
+      alpha,
+      level,
+      flash,
+      showHitboxes: this.showHitboxes,
+      fx,
+      particles: this.particles,
+      attempt: this.attempt,
+    })
 
     // HUD
     this.hud.attempt.textContent = `Attempt ${Math.max(1, this.attempt)}`
     const progress = Math.min(1, loop.state.x / level.length)
     this.hud.progress.style.width = `${(progress * 100).toFixed(1)}%`
-    this.hud.time.textContent = `${formatTime(Math.max(0, loop.state.step / STEP_RATE))} · ${Math.round(progress * 100)}%`
+    this.hud.best.style.left = `${(this.best * 100).toFixed(1)}%`
+    this.hud.best.hidden = this.best <= 0
+    this.hud.time.textContent = `${formatTime(Math.max(0, loop.state.step / STEP_RATE))} · ${Math.round(progress * 100)}% · best ${Math.round(this.best * 100)}%`
     this.fpsFrames++
     if (now - this.fpsSince >= 500) {
-      this.hud.fps.textContent = `${Math.round((this.fpsFrames * 1000) / (now - this.fpsSince))} fps`
+      const fps = (this.fpsFrames * 1000) / (now - this.fpsSince)
+      // Auto-quality: only judge while actually playing (menus and pauses idle the GPU).
+      if (this.phase === 'playing' && this.renderer.getQuality() === 'high') {
+        this.slowWindows = fps < LOW_FPS ? this.slowWindows + 1 : 0
+        if (this.slowWindows >= LOW_FPS_WINDOWS) this.renderer.setQuality('low')
+      }
+      this.hud.fps.textContent = `${Math.round(fps)} fps${this.renderer.getQuality() === 'low' ? ' · low quality (Q)' : ''}`
       this.fpsFrames = 0
       this.fpsSince = now
+    }
+  }
+
+  /** Particles from what changed since the last frame: jumps, landings, portals, the ship, death. */
+  private spawnParticles(s: PlayerState): void {
+    const prev = this.seen
+    this.seen = s
+    const p = this.particles
+    const r = Math.random
+    const cx = s.x + PLAYER_SIZE / 2
+    if (!prev || prev.step > s.step) return // a new attempt started
+    if (s.dead && !prev.dead) {
+      // Shatter: the cube bursts into its own colour, plus a few red sparks.
+      p.burst(cx, s.y + 0.5, 28, { speed: [2, 9], angle: [0, 2 * Math.PI], life: [0.4, 0.9], size: [0.12, 0.3], color: 0, gravity: 18 }, r)
+      p.burst(cx, s.y + 0.5, 12, { speed: [4, 12], angle: [0, 2 * Math.PI], life: [0.2, 0.5], size: [0.06, 0.12], color: 3 }, r)
+      return
+    }
+    if (s.dead) return
+    if (s.finished && !prev.finished) {
+      p.burst(cx, s.y + 1, 40, { speed: [3, 10], angle: [0.3, Math.PI - 0.3], life: [0.6, 1.4], size: [0.08, 0.2], color: 4, gravity: 10 }, r)
+    }
+    if (s.mode !== prev.mode) {
+      p.burst(cx, s.y + 0.5, 20, { speed: [2, 6], angle: [0, 2 * Math.PI], life: [0.3, 0.6], size: [0.08, 0.16], color: 2 }, r)
+    }
+    if (s.mode === 'cube') {
+      if (prev.onGround && !s.onGround && s.vy > 0) {
+        // Jump: a puff of dust kicked backwards from the feet.
+        p.burst(s.x + 0.3, s.y, 8, { speed: [1, 3.5], angle: [Math.PI * 0.55, Math.PI * 0.95], life: [0.2, 0.45], size: [0.08, 0.16], color: 1, gravity: 6 }, r)
+      } else if (!prev.onGround && s.onGround) {
+        // Landing: dust to both sides.
+        p.burst(cx, s.y, 10, { speed: [1, 4], angle: [0.05, Math.PI - 0.05], life: [0.2, 0.4], size: [0.06, 0.14], color: 1, gravity: 8 }, r)
+      }
+    } else if (this.phase === 'playing') {
+      // Ship exhaust: particles stay put in the world while the ship flies on, forming a trail.
+      p.emit({ x: s.x + 0.05, y: s.y + 0.5 + (r() - 0.5) * 0.25, vx: -1 - r() * 2, vy: (r() - 0.5) * 1.5, life: 0.35, size: 0.12, color: 0 })
     }
   }
 
@@ -223,13 +342,15 @@ export class GameScreen {
   }
 
   private updateOverlay(): void {
-    const auto = this.autoplay ? '<p class="tagline">Autoplay on (A to toggle)</p>' : ''
+    const auto = this.autoplay ? '<p class="tagline">Autoplay on (A to toggle) · not counted for best</p>' : ''
+    const motion = this.reduceMotion ? 'reduced motion on' : 'reduced motion off'
     const msg: Record<Phase, string> = {
-      ready: `<h2>Ready?</h2><p>Space / ↑ / click to start. Jump with the same keys; hold to keep jumping.</p>
-              <p class="muted">A: autoplay · H: hitboxes · D: analysis view · Esc: menu</p>${auto}`,
+      ready: `<h2>Ready?</h2><p>Space / ↑ / click to start. Jump with the same keys; hold to keep jumping or to fly.</p>
+              ${this.best > 0 ? `<p>Best: ${Math.round(this.best * 100)}%</p>` : ''}
+              <p class="muted">A: autoplay · H: hitboxes · M: ${motion} · Q: quality · D: analysis view · Esc: menu</p>${auto}`,
       playing: auto,
       paused: `<h2>Paused</h2><p>Press to resume.</p>`,
-      dead: '',
+      dead: this.newBest ? `<h2 class="new-best">New best · ${Math.round(this.best * 100)}%</h2>` : '',
       finished: `<h2>Level complete!</h2><p>${this.attempt} attempt${this.attempt === 1 ? '' : 's'}. Press to play again.</p>`,
     }
     this.overlay.innerHTML = msg[this.phase]

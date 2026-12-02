@@ -15,8 +15,15 @@ export interface DecodedAudio {
  * analysis takes the sample rate as a parameter, and analysing at the playback rate means
  * the analysis and the audio clock share exactly the same timebase.
  */
-export async function decodeFile(file: File, ctx: BaseAudioContext): Promise<DecodedAudio> {
-  const bytes = await file.arrayBuffer()
+export async function decodeFile(file: Blob, ctx: BaseAudioContext): Promise<DecodedAudio> {
+  return decodeBytes(await file.arrayBuffer(), ctx)
+}
+
+/**
+ * Same, from raw bytes. Note: decodeAudioData takes ownership of (detaches) the buffer, so hash
+ * or copy the bytes first if you still need them.
+ */
+export async function decodeBytes(bytes: ArrayBuffer, ctx: BaseAudioContext): Promise<DecodedAudio> {
   const buffer = await ctx.decodeAudioData(bytes)
   return { buffer, mono: mixToMono(buffer), sampleRate: buffer.sampleRate, duration: buffer.duration }
 }

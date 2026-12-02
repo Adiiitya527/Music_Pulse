@@ -416,11 +416,6 @@ button.secondary:focus-visible {
   background: var(--panel-2);
   overflow: hidden;
 }
-.hud-progress > div {
-  height: 100%;
-  width: 0;
-  background: var(--accent);
-}
 .hud-time {
   color: var(--muted);
 }
@@ -520,4 +515,110 @@ button.secondary:disabled {
 .mono {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-variant-numeric: tabular-nums;
+}
+
+/* Song library (Milestone 5) */
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.library[hidden] {
+  display: none;
+}
+.library-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.library-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.song-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.song {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.song-info {
+  flex: 1;
+  min-width: 0;
+}
+.song-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.song-meta {
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+.song-play,
+.song-delete {
+  flex: none;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+}
+.song-play {
+  width: 36px;
+  height: 36px;
+  background: var(--accent);
+  color: #120c1f;
+}
+.song-delete {
+  width: 30px;
+  height: 30px;
+  background: transparent;
+  color: var(--muted);
+}
+.song-delete:hover,
+.song-delete:focus-visible {
+  color: var(--danger);
+  background: var(--panel-2);
+  outline: none;
+}
+.song-play:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+/* Best-progress marker on the HUD bar, and the "new best" banner */
+.hud-progress {
+  position: relative;
+}
+.hud-progress > .fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+.hud-progress > .best {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--text);
+  border-radius: 1px;
+}
+.hud-progress > .best[hidden] {
+  display: none;
+}
+.new-best {
+  color: #7affc4;
 }
