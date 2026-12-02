@@ -191,12 +191,13 @@ async function startGame(): Promise<void> {
     title,
     cues: current.cues,
     best,
-    onAttemptEnd: (progress) => {
+    onAttemptEnd: (progress, _finished, countsForBest) => {
       if (!id) {
-        if (progress > readTestBest()) writeTestBest(progress)
+        if (countsForBest && progress > readTestBest()) writeTestBest(progress)
         return
       }
-      void library?.recordAttempt(id, levelSeed, progress)
+      // Practice attempts (from a checkpoint) still count as attempts, but never set a best.
+      void library?.recordAttempt(id, levelSeed, countsForBest ? progress : 0)
     },
   })
 }

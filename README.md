@@ -15,6 +15,7 @@ Everything that matters is written from scratch in TypeScript, with no runtime d
 
 - **Space / ↑ / W / click / tap** to jump. Hold to keep jumping, or to fly in a ship.
 - **A** autoplay (watch the intended line) · **H** hitboxes · **M** reduced motion · **Q** quality · **D** analysis view · **Esc** menu.
+- **Checkpoints** (on by default, **C** to toggle): a crash respawns you at the last checkpoint you reached, with a one-second musical run-up. They sit in obstacle-free stretches where the verifier has proven the rest of the level beatable from that exact spot. Only full runs from the start count toward your best %.
 - Songs you play are kept in a local **library** (in your browser's IndexedDB): replays skip the analysis and remember your best progress per level. You can **re-roll** a song's level with a new seed from the analysis view.
 
 ## Running it locally
@@ -22,7 +23,7 @@ Everything that matters is written from scratch in TypeScript, with no runtime d
 ```sh
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 153 tests: DSP, physics, verifier, generator, library
+npm test           # 163 tests: DSP, physics, verifier, generator, checkpoints, library
 npm run typecheck
 npm run build      # static site in dist/
 npm run plots      # regenerate the figures below (docs/img/*.svg)
@@ -112,7 +113,7 @@ Effects are pure functions of song time and the analysis (exponential envelopes 
 
 ## Testing
 
-153 tests, synthetic signals first: click tracks and drum loops at known tempos (tempo within ±1 BPM, onsets and beats within one hop), sine-plus-noise (no false onsets), quiet-verse/loud-chorus songs (sections within ±1 s), FFT against the DFT, physics exactness bit for bit, replay determinism across frame rates, the verifier against brute force (soundness and completeness on random levels, including ship corridors), generator determinism, and the library logic. Gameplay, feel and detection quality on real songs are judged by playing and listening; the analysis view (D) plays clicks on the detected onsets and beats for exactly that.
+163 tests, synthetic signals first: click tracks and drum loops at known tempos (tempo within ±1 BPM, onsets and beats within one hop), sine-plus-noise (no false onsets), quiet-verse/loud-chorus songs (sections within ±1 s), FFT against the DFT, physics exactness bit for bit, replay determinism across frame rates, the verifier against brute force (soundness and completeness on random levels, including ship corridors), generator determinism, and the library logic. Gameplay, feel and detection quality on real songs are judged by playing and listening; the analysis view (D) plays clicks on the detected onsets and beats for exactly that.
 
 ## Known limitations
 

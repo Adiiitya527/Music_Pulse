@@ -1,5 +1,6 @@
 import { Player } from '../audio/playback.ts'
-import { PLAYER_SIZE, STEP_RATE } from '../game/constants.ts'
+import { checkpointState, findCheckpoints, type Checkpoint } from '../game/checkpoints.ts'
+import { PLAYER_SIZE, SPEED, STEP_RATE } from '../game/constants.ts'
 import { attachJumpInput } from '../game/input.ts'
 import type { Level } from '../game/level.ts'
 import { GameLoop } from '../game/loop.ts'
@@ -13,7 +14,8 @@ import { formatTime } from './debug.ts'
  * The play screen: owns one Player (audio + clock), one GameLoop per attempt, the renderer, and
  * the attempt flow:
  *
- *   ready ──press──▶ playing ──crash──▶ dead ──0.7 s──▶ playing (attempt + 1, song from 0)
+ *   ready ──press──▶ playing ──crash──▶ dead ──0.7 s──▶ playing (attempt + 1, from the last
+ *                                                         checkpoint reached, or from 0)
  *                      │  ▲
  *               tab hidden └─press── paused
  *                      └──reach end──▶ finished ──press──▶ playing (attempt 1)
@@ -25,6 +27,9 @@ import { formatTime } from './debug.ts'
 type Phase = 'ready' | 'playing' | 'paused' | 'dead' | 'finished'
 
 const RESPAWN_MS = 700
+/** On a checkpoint respawn the song restarts this long before the checkpoint, cube waiting. */
+const CHECKPOINT_PREROLL_SEC = 1
+const CHECKPOINTS_KEY = 'pulse:checkpoints'
 /** Auto-quality: drop to 'low' if the frame rate stays under this for LOW_FPS_WINDOWS × 0.5 s. */
 const LOW_FPS = 50
 const LOW_FPS_WINDOWS = 4
@@ -38,8 +43,11 @@ export interface GameStartOptions {
   cues: MusicCues | null
   /** Best progress so far on this level (0…1). */
   best: number
-  /** Called when an attempt ends (crash or finish), except autoplay runs. */
-  onAttemptEnd?: (progress: number, finished: boolean) => void
+  /**
+   * Called when an attempt ends (crash or finish), except autoplay runs. `countsForBest` is false
+   * for attempts resumed from a checkpoint: only full runs from the start set a best.
+   */
+  onAttemptEnd?: (progress: number, finished: boolean, countsForBest: boolean) => void
 }
 
 export class GameScreen {
@@ -78,6 +86,12 @@ export class GameScreen {
   private fpsFrames = 0
   private fpsSince = 0
   private slowWindows = 0
+  private checkpoints: Checkpoint[] = []
+  /** Index of the latest checkpoint reached in the current run (−1: none yet). */
+  private cpIndex = -1
+  /** This attempt started from a checkpoint (practice): it can't set a best. */
+  private fromCheckpoint = false
+  private useCheckpoints = readFlag(CHECKPOINTS_KEY, true)
   private readonly onVisibility = () => {
     if (document.hidden && this.phase === 'playing') this.pause()
   }
@@ -90,6 +104,10 @@ export class GameScreen {
       this.showHitboxes = !this.showHitboxes
     } else if (e.code === 'KeyM') {
       this.reduceMotion = !this.reduceMotion
+      this.updateOverlay()
+    } else if (e.code === 'KeyC') {
+      this.useCheckpoints = !this.useCheckpoints
+      writeFlag(CHECKPOINTS_KEY, this.useCheckpoints)
       this.updateOverlay()
     } else if (e.code === 'KeyQ') {
       this.renderer.setQuality(this.renderer.getQuality() === 'high' ? 'low' : 'high')
@@ -135,6 +153,8 @@ export class GameScreen {
     this.attempt = 0
     this.phase = 'ready'
     this.seen = null
+    this.checkpoints = findCheckpoints(opts.level, SPEED)
+    this.cpIndex = -1
     this.particles.clear()
     this.hud.title.textContent = opts.title
     this.detachInput = attachJumpInput(this.canvas.parentElement!, {
@@ -168,6 +188,7 @@ export class GameScreen {
       case 'ready':
       case 'finished':
         if (this.phase === 'finished') this.attempt = 0
+        this.cpIndex = -1 // a fresh run starts from the beginning
         void this.startAttempt()
         break
       case 'paused':
@@ -187,18 +208,39 @@ export class GameScreen {
     }
   }
 
+  /**
+   * Starts an attempt: from the latest checkpoint reached (if checkpoints are on and one was
+   * reached), else from the start. From a checkpoint, physics resumes from the checkpoint's exact
+   * respawn state, and the song is rewound CHECKPOINT_PREROLL_SEC earlier: the cube waits (song
+   * time is before its step, so the loop doesn't advance) and you get a run-up in time with the music.
+   */
   private async startAttempt(): Promise<void> {
     if (!this.player || !this.level) return
     this.attempt++
-    this.loop = new GameLoop(this.level)
-    this.autoplayNext = 0
+    if (!this.useCheckpoints) this.cpIndex = -1
+    const cp = this.cpIndex >= 0 ? this.checkpoints[this.cpIndex]! : null
+    this.fromCheckpoint = cp !== null
+    this.loop = new GameLoop(this.level, cp ? checkpointState(cp) : undefined)
+    this.autoplayNext = cp ? this.firstAutoplayIndexFrom(cp.step) : 0
     this.autoplayUsed = this.autoplay
     this.newBest = false
     this.seen = null
     this.phase = 'playing'
     this.updateOverlay()
-    await this.player.seek(0)
+    await this.player.seek(cp ? Math.max(0, cp.step / STEP_RATE - CHECKPOINT_PREROLL_SEC) : 0)
     await this.player.play()
+  }
+
+  private firstAutoplayIndexFrom(step: number): number {
+    const level = this.level
+    if (!level) return 0
+    if (level.solutionEvents) {
+      const i = level.solutionEvents.findIndex((e) => e.step >= step)
+      return i < 0 ? level.solutionEvents.length : i
+    }
+    const sol = level.solution ?? []
+    const i = sol.findIndex((t) => t * STEP_RATE >= step)
+    return i < 0 ? sol.length : i
   }
 
   private pause(): void {
@@ -210,11 +252,12 @@ export class GameScreen {
   /** Records the end of an attempt: best progress, "new best", and the callback for the library. */
   private endAttempt(progress: number, finished: boolean): void {
     if (this.autoplayUsed) return
-    if (progress > this.best + 1e-9) {
+    const counts = !this.fromCheckpoint
+    if (counts && progress > this.best + 1e-9) {
       this.newBest = this.best > 0 || progress > 0.05
       this.best = progress
     }
-    this.onAttemptEnd?.(progress, finished)
+    this.onAttemptEnd?.(progress, finished, counts)
   }
 
   private frame(): void {
@@ -246,6 +289,17 @@ export class GameScreen {
       void this.startAttempt()
     }
 
+    // Checkpoints reached this frame light up (and are where the next crash respawns).
+    while (
+      this.useCheckpoints &&
+      this.phase === 'playing' &&
+      this.cpIndex + 1 < this.checkpoints.length &&
+      loop.state.step >= this.checkpoints[this.cpIndex + 1]!.step &&
+      !loop.state.dead
+    ) {
+      const c = this.checkpoints[++this.cpIndex]!
+      this.particles.burst(c.x + 0.5, 1.2, 18, { speed: [2, 5], angle: [0, 2 * Math.PI], life: [0.3, 0.6], size: [0.08, 0.16], color: 2 }, Math.random)
+    }
     this.spawnParticles(loop.state)
     this.particles.update(dt)
 
@@ -261,7 +315,8 @@ export class GameScreen {
       showHitboxes: this.showHitboxes,
       fx,
       particles: this.particles,
-      attempt: this.attempt,
+      attempt: this.fromCheckpoint ? 0 : this.attempt,
+      checkpoints: this.useCheckpoints ? this.checkpoints.map((c, i) => ({ x: c.x, reached: i <= this.cpIndex })) : [],
     })
 
     // HUD
@@ -270,7 +325,8 @@ export class GameScreen {
     this.hud.progress.style.width = `${(progress * 100).toFixed(1)}%`
     this.hud.best.style.left = `${(this.best * 100).toFixed(1)}%`
     this.hud.best.hidden = this.best <= 0
-    this.hud.time.textContent = `${formatTime(Math.max(0, loop.state.step / STEP_RATE))} · ${Math.round(progress * 100)}% · best ${Math.round(this.best * 100)}%`
+    const cpText = this.useCheckpoints && this.checkpoints.length ? ` · checkpoint ${this.cpIndex + 1}/${this.checkpoints.length}` : ''
+    this.hud.time.textContent = `${formatTime(Math.max(0, loop.state.step / STEP_RATE))} · ${Math.round(progress * 100)}% · best ${Math.round(this.best * 100)}%${cpText}`
     this.fpsFrames++
     if (now - this.fpsSince >= 500) {
       const fps = (this.fpsFrames * 1000) / (now - this.fpsSince)
@@ -344,17 +400,38 @@ export class GameScreen {
   private updateOverlay(): void {
     const auto = this.autoplay ? '<p class="tagline">Autoplay on (A to toggle) · not counted for best</p>' : ''
     const motion = this.reduceMotion ? 'reduced motion on' : 'reduced motion off'
+    const cps = this.useCheckpoints ? 'checkpoints on' : 'checkpoints off'
     const msg: Record<Phase, string> = {
       ready: `<h2>Ready?</h2><p>Space / ↑ / click to start. Jump with the same keys; hold to keep jumping or to fly.</p>
               ${this.best > 0 ? `<p>Best: ${Math.round(this.best * 100)}%</p>` : ''}
-              <p class="muted">A: autoplay · H: hitboxes · M: ${motion} · Q: quality · D: analysis view · Esc: menu</p>${auto}`,
+              <p>${this.useCheckpoints ? 'Checkpoints on: a crash respawns at the last one reached. Only full runs set a best.' : 'Checkpoints off: every crash restarts the song. Runs count for best.'}</p>
+              <p class="muted">C: ${cps} · A: autoplay · H: hitboxes · M: ${motion} · Q: quality · D: analysis view · Esc: menu</p>${auto}`,
       playing: auto,
       paused: `<h2>Paused</h2><p>Press to resume.</p>`,
       dead: this.newBest ? `<h2 class="new-best">New best · ${Math.round(this.best * 100)}%</h2>` : '',
-      finished: `<h2>Level complete!</h2><p>${this.attempt} attempt${this.attempt === 1 ? '' : 's'}. Press to play again.</p>`,
+      finished: this.fromCheckpoint
+        ? `<h2>Level complete (from a checkpoint)</h2><p>${this.attempt} attempt${this.attempt === 1 ? '' : 's'}. Now try it in one go: press C to turn checkpoints off, then press to play.</p>`
+        : `<h2>Level complete!</h2><p>${this.attempt} attempt${this.attempt === 1 ? '' : 's'}. Press to play again.</p>`,
     }
     this.overlay.innerHTML = msg[this.phase]
     this.overlay.classList.toggle('visible', msg[this.phase] !== '' && msg[this.phase] !== auto)
     this.overlay.classList.toggle('subtle', this.phase === 'playing' && this.autoplay)
+  }
+}
+
+function readFlag(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key)
+    return v === null ? fallback : v === '1'
+  } catch {
+    return fallback
+  }
+}
+
+function writeFlag(key: string, value: boolean): void {
+  try {
+    localStorage.setItem(key, value ? '1' : '0')
+  } catch {
+    /* storage blocked: the setting just isn't remembered */
   }
 }

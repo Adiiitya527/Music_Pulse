@@ -65,8 +65,10 @@ export interface FrameView {
   showHitboxes: boolean
   fx: EffectFrame
   particles: ParticlePool | null
-  /** Shown as a big "Attempt N" in the world at the start of the level. */
+  /** Shown as a big "Attempt N" in the world at the start of the level (0 = don't show). */
   attempt: number
+  /** Checkpoint markers: x, and whether this run has reached it. */
+  checkpoints: { x: number; reached: boolean }[]
 }
 
 export class Renderer {
@@ -194,6 +196,23 @@ export class Renderer {
       g.font = `700 ${Math.round(ppb * 0.85)}px system-ui, sans-serif`
       g.fillStyle = 'rgba(232,233,238,0.85)'
       g.fillText(`Attempt ${v.attempt}`, sx(3), sy(4.2))
+    }
+
+    // Checkpoints: a pole with a diamond, lit once reached.
+    for (const c of v.checkpoints) {
+      const X = sx(c.x + 0.5)
+      if (X < -ppb || X > W + ppb) continue
+      const top = sy(1.6)
+      g.fillStyle = c.reached ? 'rgba(122,255,196,0.9)' : 'rgba(232,233,238,0.35)'
+      g.fillRect(X - 1, top, 2, gy - top)
+      g.beginPath()
+      const d = ppb * 0.22
+      g.moveTo(X, top - d)
+      g.lineTo(X + d, top)
+      g.lineTo(X, top + d)
+      g.lineTo(X - d, top)
+      g.closePath()
+      g.fill()
     }
 
     // Finish line
