@@ -1,4 +1,4 @@
-import { JUMP_DISTANCE, SHIP_CEILING, SPEED, STEP_RATE } from '../game/constants.ts'
+import { airReach, JUMP_DISTANCE, SHIP_CEILING, SPEED, STEP_RATE } from '../game/constants.ts'
 import { makeLevel, type Level, type Obstacle } from '../game/level.ts'
 import { simulate, type InputEvent } from '../game/physics.ts'
 import { extractHits, type GenInput, type Hit } from './events.ts'
@@ -28,9 +28,10 @@ import { DEFAULT_VERIFY, verifyLevel, type VerifyParams, type VerifyResult } fro
  *     Repairs, in order: downgrade the pattern at fault (double → spike, platform → spike),
  *     move it half a beat later if that slot is free, remove it. Every change is logged.
  *
- * Segments: split the level wherever the obstacle-free gap is at least
- *     JUMP_DISTANCE  (every path that jumped over the last obstacle has landed)
- *   + JUMP_REACH     (the approach run-up the next obstacles can need)
+ * Segments: split the level wherever the obstacle-free gap covers
+ *     airReach        (every path that left the ground at the last obstacle, by a jump, a pad
+ *                      launch or an orb jump, has landed: further past pads and orbs)
+ *   + JUMP_REACH      (the approach run-up the next obstacles can need)
  *   + margin.
  * On that stretch every surviving path is walking on the ground, and paths at the same step
  * and height are the *same* physics state. So the next segment's possibilities can't depend on
@@ -295,7 +296,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
 
 /** Run-up a jump can need: an obstacle this far ahead can matter to a takeoff now. */
 const JUMP_REACH = JUMP_DISTANCE + 2
-/** Obstacle-free gap that splits two segments (see the comment at the top). */
+/** Obstacle-free gap that splits two segments past ordinary obstacles (see the comment at the top). */
 export const SEGMENT_GAP = JUMP_DISTANCE + JUMP_REACH + 2
 
 /**
@@ -322,13 +323,15 @@ export function verifySegments(
   let i = 0
   while (i < sorted.length) {
     let end = sorted[i]!.x + sorted[i]!.w
+    let airEnd = end + airReach(sorted[i]!.kind)
     let inShip = sorted[i]!.kind === 'portal' && sorted[i]!.mode === 'ship'
     let k = i + 1
     // Extend while obstacles are close, and always across a ship span (between its portals):
     // each segment's verification assumes it starts with a grounded cube.
-    while (k < sorted.length && (inShip || sorted[k]!.x < end + SEGMENT_GAP)) {
+    while (k < sorted.length && (inShip || sorted[k]!.x < airEnd + 1 + JUMP_REACH + 1)) {
       const o = sorted[k]!
       end = Math.max(end, o.x + o.w)
+      airEnd = Math.max(airEnd, o.x + o.w + airReach(o.kind))
       if (o.kind === 'portal') inShip = o.mode === 'ship'
       k++
     }
@@ -336,7 +339,7 @@ export function verifySegments(
     // Start one run-up before the first obstacle, end once every path has landed after the last.
     const startX = Math.max(0, segObs[0]!.x - JUMP_REACH - 1)
     const startStep = Math.floor((startX * STEP_RATE) / SPEED)
-    const segLevel = makeLevel(segObs, Math.min(levelEnd, end + JUMP_DISTANCE + 1))
+    const segLevel = makeLevel(segObs, Math.min(levelEnd, airEnd + 1))
     const key = `${startStep}|${segLevel.length}|${segObs.map((o) => `${o.kind}${o.x},${o.y},${o.w},${o.h}`).join(";")}`
     let v = cache?.get(key)
     if (!v) {

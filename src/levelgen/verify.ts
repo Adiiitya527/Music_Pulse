@@ -1,6 +1,6 @@
 import { DX, JUMP_DISTANCE, PLAYER_SIZE, SHIP_MAX_VY, STEP_RATE } from '../game/constants.ts'
 import { firstObstacleFrom, type Level } from '../game/level.ts'
-import { step, type InputEvent } from '../game/physics.ts'
+import { availableOrb, step, type InputEvent } from '../game/physics.ts'
 import { initialState, type PlayerState } from '../game/player.ts'
 
 /**
@@ -27,6 +27,15 @@ import { initialState, type PlayerState } from '../game/player.ts'
  * The solution takes off in the middle of each window, which is the most forgiving timing and
  * also what autoplay uses. Fairness is judged along that solution path: every required jump on
  * it must have a window of at least `minWindowSteps`.
+ *
+ * ── Jump orbs: decisions in mid-air ──────────────────────────────────────────────────────
+ * Orbs add the one decision a cube can make off the ground: press while touching one. So while
+ * settling a jump or fall, a state that touches an unused orb (physics.availableOrb, the same
+ * rule the physics uses) becomes a node too, with walk = "don't press" (one step on) and
+ * jump = "press now". Consecutive orb nodes along one trajectory form a chain, exactly like
+ * grounded walking, so the timing-window code above measures orb presses too, and holds them
+ * to the same minimum. Cube nodes merge only when every field the physics reads is equal
+ * (height, speed, grounded, button state, last orb used), so merging stays exact.
  *
  * ── Ship mode: a coarse state grid ────────────────────────────────────────────────────────
  * A ship decides every step (hold or release) and its height and speed are continuous, so an
@@ -142,7 +151,16 @@ export function verifyLevel(level: Level, params: VerifyParams = DEFAULT_VERIFY,
     } else {
       for (const id of ids) {
         const n = nodes[id]!.state
-        if (n.mode === 'cube' && n.y === state.y) return id
+        if (
+          n.mode === 'cube' &&
+          n.y === state.y &&
+          n.vy === state.vy &&
+          n.onGround === state.onGround &&
+          n.held === state.held &&
+          n.lastOrbX === state.lastOrbX
+        ) {
+          return id
+        }
       }
     }
     nodes.push({ state, walk: NOT_TRIED, jump: NOT_TRIED, holdExit: -1 })
@@ -151,17 +169,18 @@ export function verifyLevel(level: Level, params: VerifyParams = DEFAULT_VERIFY,
   }
 
   /**
-   * Runs physics from `s` with the button up until the cube is grounded, or a portal turned it
-   * into a ship (a decision point either way), or it died or finished.
+   * Runs physics from `s` with the button up until the next decision point: a grounded cube, a
+   * cube touching an unused jump orb (press or not), or a portal turning it into a ship. Or until
+   * it dies or finishes.
    */
   const settle = (s: PlayerState): number => {
-    while (s.mode === 'cube' && !s.onGround && !s.dead && !s.finished) {
+    while (true) {
+      if (s.finished) return FINISH
+      if (s.dead) return DEAD
+      if (s.mode === 'ship' || s.onGround || availableOrb(level, s)) return addNode(s)
       s = step(s, false, level)
       stepCalls++
     }
-    if (s.finished) return FINISH
-    if (s.dead) return DEAD
-    return addNode(s)
   }
 
   /** One ship decision: hold or release for SHIP_DECISION_STEPS steps (or until a cube portal). */
@@ -208,6 +227,12 @@ export function verifyLevel(level: Level, params: VerifyParams = DEFAULT_VERIFY,
       const w = step(st, false, level)
       stepCalls++
       node.walk = settle(w)
+      if (!st.onGround) {
+        // A mid-air orb node: pressing now is the decision.
+        node.jump = settle(step(st, true, level))
+        stepCalls++
+        continue
+      }
       if (obstacleAhead(st.x)) {
         const j = step(st, true, level)
         stepCalls++
