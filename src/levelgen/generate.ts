@@ -1,8 +1,8 @@
-import { JUMP_DISTANCE, SPEED, STEP_RATE } from '../game/constants.ts'
+import { JUMP_DISTANCE, SHIP_CEILING, SPEED, STEP_RATE } from '../game/constants.ts'
 import { makeLevel, type Level, type Obstacle } from '../game/level.ts'
 import { simulate, type InputEvent } from '../game/physics.ts'
 import { extractHits, type GenInput, type Hit } from './events.ts'
-import { buildPattern, DOWNGRADE, type PatternKind } from './patterns.ts'
+import { buildGate, buildPattern, DOWNGRADE, GATE_GAP, type PatternKind } from './patterns.ts'
 import { Rng } from './rng.ts'
 import { DEFAULT_VERIFY, verifyLevel, type VerifyParams, type VerifyResult } from './verify.ts'
 
@@ -17,6 +17,12 @@ import { DEFAULT_VERIFY, verifyLevel, type VerifyParams, type VerifyResult } fro
  *     and never closer than minGapSec (a jump lasts 0.446 s). Strong hits are chosen first;
  *     weaker ones fill in when there's room.
  *  3. Patterns per jump, chosen with the seeded RNG (patterns.ts).
+ *  3b. Ship mode: some high-energy sections (★, long enough; seeded choice) become ship
+ *     corridors. A portal on the first beat of the section turns the cube into a ship, a portal on
+ *     its last beat turns it back. The section's chosen hits become *gates*: pillars from the
+ *     floor and ceiling with a 3-block gap, low on kicks and high on snares, so you fly up and
+ *     down with the drums. Cube jumps right around the portals are dropped to keep the
+ *     transitions clean.
  *  4. Decorations: hits that didn't become jumps are drawn as ground lights (no collision).
  *  5. Verify and repair, segment by segment (see below), then verify the whole level once more.
  *     Repairs, in order: downgrade the pattern at fault (double → spike, platform → spike),
@@ -59,6 +65,17 @@ export interface GenParams {
   minStrength: number
   verify: VerifyParams
   maxRepairs: number
+  /** Chance that a long-enough high-energy section becomes a ship corridor. */
+  shipChance: number
+  /** Minimum section length for a ship corridor. */
+  shipMinSec: number
+  /**
+   * Maximum corridor length: a longer chorus flies for this long, then continues as a cube. Keeps
+   * the ship search (the expensive part of verification) bounded, and mixes both modes.
+   */
+  shipMaxSec: number
+  /** At most this many ship corridors per song: keeps ship mode special, and bounds verification time. */
+  shipMaxCount: number
 }
 
 export const DEFAULT_GEN: GenParams = {
@@ -69,13 +86,22 @@ export const DEFAULT_GEN: GenParams = {
   minStrength: 0.6,
   verify: DEFAULT_VERIFY,
   maxRepairs: 500,
+  shipChance: 0.6,
+  shipMinSec: 6,
+  shipMaxSec: 12,
+  shipMaxCount: 3,
 }
+
+/** Gap centres for ship gates: low on kicks, high on snares (heights in blocks, ceiling at 7). */
+const GATE_CENTER = { kick: 2, snare: SHIP_CEILING - 2.5 }
 
 export interface PlacedJump {
   /** Jump time in seconds (on the music grid). */
   time: number
-  /** 'consumed' = this jump's obstacle is part of the previous pattern (stepSpike). */
+  /** 'consumed' = this jump's obstacle is part of the previous pattern (stepSpike). Gates are ship-mode obstacles. */
   pattern: PatternKind | 'consumed'
+  /** Gates only: centre height of the gap. */
+  gapCenter?: number
   hit: Hit
   tier: Tier
   moved: boolean
@@ -94,6 +120,8 @@ export interface GeneratedLevel {
   changes: Change[]
   verify: VerifyResult
   tiers: Tier[]
+  /** Ship corridors as [start, end] times in seconds. */
+  shipSpans: [number, number][]
   stats: { hits: number; jumps: number; decorations: number; segments: number; ms: number }
 }
 
@@ -137,14 +165,44 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
   }
   chosen.sort((a, b) => a.time - b.time)
 
-  // ── 3. Patterns ──
-  const jumps: PlacedJump[] = chosen.map((hit) => ({ time: hit.time, pattern: 'spike', hit, tier: tiers[hit.section] ?? 'normal', moved: false }))
+  let jumps: PlacedJump[] = chosen.map((hit) => ({ time: hit.time, pattern: 'spike', hit, tier: tiers[hit.section] ?? 'normal', moved: false }))
+
+  // ── 3b. Ship corridors (chosen before cube patterns, so platforms never run into a portal) ──
+  const shipSpans: [number, number][] = []
+  input.sections.forEach((sec, i) => {
+    if (tiers[i] !== 'high' || sec.end - sec.start < params.shipMinSec) return
+    if (shipSpans.length >= params.shipMaxCount) return
+    if (!rng.chance(params.shipChance)) return
+    const inside = Array.from(input.beats).filter((b) => b >= sec.start && b <= sec.end)
+    const ts = inside[0]
+    const te = ts === undefined ? undefined : inside.filter((b) => b <= ts + params.shipMaxSec).at(-1)
+    if (ts === undefined || te === undefined || ts < params.leadInSec + 1 || te > input.duration - params.endPadSec - 1) return
+    if (te - ts < params.shipMinSec - 1) return
+    shipSpans.push([ts, te])
+  })
+  if (shipSpans.length) {
+    jumps = jumps.filter((j) => {
+      for (const [ts, te] of shipSpans) {
+        if (j.time > ts - 0.8 && j.time < ts + 1) return false // run-up to and settling after the entry portal
+        if (j.time > te - 0.6 && j.time < te + 1) return false // around the exit portal and the landing
+        if (j.time >= ts + 1 && j.time <= te - 0.6) {
+          j.pattern = 'gate'
+          j.gapCenter = GATE_CENTER[j.hit.kind]
+        }
+      }
+      return true
+    })
+  }
+  const isGate = (j: PlacedJump | undefined) => j?.pattern === 'gate' || j?.pattern === 'gateWide'
+  const portalXs = shipSpans.map(([ts]) => ts * SPEED)
+
+  // ── 3. Cube patterns ──
   for (let i = 0; i < jumps.length; i++) {
     const j = jumps[i]!
-    if (j.pattern === 'consumed') continue
+    if (j.pattern === 'consumed' || isGate(j)) continue
     let kind = rng.weighted(TIERS[j.tier].patterns as Record<PatternKind, number>)
     const next = jumps[i + 1]
-    const closeNext = next !== undefined && (next.time - j.time) * SPEED < 12
+    const closeNext = next !== undefined && !isGate(next) && (next.time - j.time) * SPEED < 12
     if (kind === 'stepSpike' && !closeNext) kind = 'step'
     j.pattern = kind
     if (kind === 'stepSpike') next!.pattern = 'consumed'
@@ -158,11 +216,22 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
 
   const build = (): Obstacle[] => {
     const obs: Obstacle[] = []
+    for (const [ts, te] of shipSpans) {
+      obs.push({ kind: 'portal', x: ts * SPEED, y: 0, w: 1, h: SHIP_CEILING, mode: 'ship' })
+      obs.push({ kind: 'portal', x: te * SPEED, y: 0, w: 1, h: SHIP_CEILING, mode: 'cube' })
+    }
     for (let i = 0; i < jumps.length; i++) {
       const j = jumps[i]!
+      const x = j.time * SPEED
       if (j.pattern === 'consumed') continue
-      const nextX = jumps[i + 1] ? jumps[i + 1]!.time * SPEED : Infinity
-      obs.push(...buildPattern(j.pattern, j.time * SPEED, nextX))
+      if (j.pattern === 'gate' || j.pattern === 'gateWide') {
+        obs.push(...buildGate(x, j.gapCenter ?? 3, GATE_GAP[j.pattern]))
+        continue
+      }
+      // A platform must end before the next ship portal (a block kills a ship).
+      const nextPortal = portalXs.find((p) => p > x) ?? Infinity
+      const nextX = Math.min(jumps[i + 1] ? jumps[i + 1]!.time * SPEED : Infinity, nextPortal - 3)
+      obs.push(...buildPattern(j.pattern, x, nextX))
     }
     return obs
   }
@@ -172,6 +241,17 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
   let segmentsChecked = 0
   let level: Level
   let verify: VerifyResult
+  /** Repairs at culpritX. If no jump is left to change there, a ship corridor is the problem: drop it. */
+  const fix = (culpritX: number, reason: string) => {
+    if (repair(jumps, culpritX, reason, beat, changes)) return
+    const k = shipSpans.findIndex(([, te]) => te * SPEED + 8 > culpritX - 1)
+    const idx = k >= 0 ? k : shipSpans.length - 1
+    if (idx < 0) throw new Error('Level generator: nothing left to repair')
+    const [ts] = shipSpans.splice(idx, 1)[0]!
+    portalXs.splice(idx, 1)
+    jumps = jumps.filter((j) => !(j.pattern === 'gate' || j.pattern === 'gateWide') || j.time < ts! || shipSpans.some(([a, b]) => j.time >= a && j.time <= b))
+    changes.push({ time: ts!, action: 'remove', detail: 'ship corridor removed', reason })
+  }
   // Segments untouched by a repair have identical obstacles: reuse their verification.
   const cache = new Map<string, VerifyResult>()
   for (let repairs = 0; ; repairs++) {
@@ -180,7 +260,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
     const seg = verifySegments(obstacles, levelEnd, params.verify, cache)
     segmentsChecked = seg.segments
     if (seg.culpritX !== null) {
-      repair(jumps, seg.culpritX, seg.reason, beat, changes)
+      fix(seg.culpritX, seg.reason)
       continue
     }
     level = makeLevel([...obstacles, ...decorations], levelEnd)
@@ -191,9 +271,10 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
     if (simulate(level, verify.solution).finished) break
     verify = verifyLevel(level, params.verify)
     if (verify.ok) break
-    repair(jumps, verify.beatable ? verify.narrow[0]!.hazardX : verify.deadEndX!, 'full-level check', beat, changes)
+    fix(verify.beatable ? verify.narrow[0]!.hazardX : verify.deadEndX!, 'full-level check')
   }
   level.solution = verify.jumps.map((j) => (j.takeoffStep + 0.5) / STEP_RATE)
+  level.solutionEvents = verify.solution
 
   return {
     level,
@@ -201,6 +282,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
     changes,
     verify,
     tiers,
+    shipSpans,
     stats: {
       hits: hits.length,
       jumps: jumps.length,
@@ -240,9 +322,14 @@ export function verifySegments(
   let i = 0
   while (i < sorted.length) {
     let end = sorted[i]!.x + sorted[i]!.w
+    let inShip = sorted[i]!.kind === 'portal' && sorted[i]!.mode === 'ship'
     let k = i + 1
-    while (k < sorted.length && sorted[k]!.x < end + SEGMENT_GAP) {
-      end = Math.max(end, sorted[k]!.x + sorted[k]!.w)
+    // Extend while obstacles are close, and always across a ship span (between its portals):
+    // each segment's verification assumes it starts with a grounded cube.
+    while (k < sorted.length && (inShip || sorted[k]!.x < end + SEGMENT_GAP)) {
+      const o = sorted[k]!
+      end = Math.max(end, o.x + o.w)
+      if (o.kind === 'portal') inShip = o.mode === 'ship'
       k++
     }
     const segObs = sorted.slice(i, k)
@@ -274,10 +361,11 @@ export function verifySegments(
 }
 
 /** Downgrade → move half a beat later → remove, for the jump whose obstacles cause the failure. */
-function repair(jumps: PlacedJump[], culpritX: number, reason: string, beat: number, changes: Change[]): void {
+/** Returns false if there was no jump to change (nothing at or after culpritX). */
+function repair(jumps: PlacedJump[], culpritX: number, reason: string, beat: number, changes: Change[]): boolean {
   // The pattern at fault: the first one whose obstacles (x + 2 … about x + 7) reach past culpritX − 1.
   let idx = jumps.findIndex((j) => j.pattern !== 'consumed' && j.time * SPEED + 8 > culpritX - 1)
-  if (idx < 0) idx = jumps.length - 1
+  if (idx < 0) return false
   // A 'consumed' jump belongs to the previous stepSpike: repair that instead.
   while (idx > 0 && jumps[idx]!.pattern === 'consumed') idx--
   const j = jumps[idx]!
@@ -289,17 +377,19 @@ function repair(jumps: PlacedJump[], culpritX: number, reason: string, beat: num
     if (pattern === 'stepSpike' && jumps[idx + 1]?.pattern === 'consumed') jumps[idx + 1]!.pattern = 'spike'
     j.pattern = down
     changes.push({ time: at, action: 'downgrade', detail: `${pattern} → ${down}`, reason })
-    return
+    return true
   }
   const later = j.time + beat / 2
   const free = jumps.every((o, k) => k === idx || Math.abs(o.time - later) >= 0.5)
-  if (!j.moved && free) {
+  // Gates are never moved: half a beat later could put them outside their ship corridor.
+  if (!j.moved && free && pattern !== 'gate' && pattern !== 'gateWide') {
     j.time = later
     j.moved = true
     jumps.sort((a, b) => a.time - b.time)
-    changes.push({ time: at, action: 'move', detail: `spike moved +½ beat`, reason })
-    return
+    changes.push({ time: at, action: 'move', detail: `${pattern} moved +½ beat`, reason })
+    return true
   }
   jumps.splice(idx, 1)
   changes.push({ time: at, action: 'remove', detail: `${pattern} removed`, reason })
+  return true
 }

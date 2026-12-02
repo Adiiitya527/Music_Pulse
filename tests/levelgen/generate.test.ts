@@ -32,9 +32,10 @@ describe('generated levels are proven beatable', () => {
   })
 
   it('jumping exactly on every chosen drum hit beats the level ("jump on the kick")', () => {
+    // Cube levels only: ship gates are flown through, not tapped.
     for (const bpm of [100, 138, 170]) {
       for (let seed = 1; seed <= 5; seed++) {
-        const g = generateLevel(songInput(bpm), { ...DEFAULT_GEN, seed })
+        const g = generateLevel(songInput(bpm), { ...DEFAULT_GEN, seed, shipChance: 0 })
         const r = simulate(g.level, tapsToInputs(g.jumps.map((j) => j.time + 0.5 / STEP_RATE), STEP_RATE))
         expect(r.finished, `${bpm} BPM seed ${seed}: died at x=${r.final.x.toFixed(1)}`).toBe(true)
       }
@@ -130,5 +131,45 @@ describe('repair loop', () => {
 
   it('with the default spacing, the same crowded input needs no repairs', () => {
     expect(generateLevel(crowdedInput(), { ...DEFAULT_GEN, seed: 7 }).changes).toEqual([])
+  })
+})
+
+describe('ship corridors', () => {
+  it.each([100, 138, 170])('%i BPM: a chorus becomes a verified ship corridor whose solution replays', (bpm) => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const g = generateLevel(songInput(bpm), { ...DEFAULT_GEN, seed, shipChance: 1 })
+      expect(g.shipSpans.length, `seed ${seed}`).toBeGreaterThan(0)
+      expect(g.verify.ok).toBe(true)
+      expect(simulate(g.level, g.level.solutionEvents!).finished, `seed ${seed}`).toBe(true)
+      // Two portals per corridor, and the game sees the same spans.
+      const portals = g.level.obstacles.filter((o) => o.kind === 'portal')
+      expect(portals).toHaveLength(2 * g.shipSpans.length)
+      expect(g.level.shipSpans).toHaveLength(g.shipSpans.length)
+    }
+  })
+
+  it('gates sit inside the corridor, and no platform crosses a ship portal', () => {
+    const g = generateLevel(songInput(138), { ...DEFAULT_GEN, seed: 2, shipChance: 1 })
+    for (const j of g.jumps.filter((j) => j.pattern.startsWith('gate'))) {
+      expect(g.shipSpans.some(([a, b]) => j.time >= a && j.time <= b)).toBe(true)
+    }
+    for (const [ts] of g.shipSpans) {
+      const px = ts * 10
+      const crossing = g.level.obstacles.filter((o) => o.kind === 'block' && o.y === 0 && o.x < px && o.x + o.w > px)
+      expect(crossing).toEqual([])
+    }
+  })
+
+  it('the gap follows the drums: low on kicks, high on snares', () => {
+    const g = generateLevel(songInput(138), { ...DEFAULT_GEN, seed: 1, shipChance: 1 })
+    const gates = g.jumps.filter((j) => j.pattern === 'gate')
+    expect(gates.length).toBeGreaterThan(5)
+    for (const j of gates) expect(j.gapCenter).toBe(j.hit.kind === 'kick' ? 2 : 4.5)
+  })
+
+  it('same seed → same corridors (determinism holds with ship mode)', () => {
+    const a = generateLevel(songInput(138), { ...DEFAULT_GEN, seed: 9, shipChance: 1 })
+    const b = generateLevel(songInput(138), { ...DEFAULT_GEN, seed: 9, shipChance: 1 })
+    expect(b.level).toEqual(a.level)
   })
 })
