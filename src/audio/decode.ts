@@ -1,8 +1,13 @@
 export interface DecodedAudio {
   /** The original (possibly stereo) buffer, used for playback. */
   buffer: AudioBuffer
-  /** Mono mix-down used for analysis. */
+  /** Mono mix-down used for analysis: the mid signal (L+R)/2. */
   mono: Float32Array
+  /**
+   * The side signal (L−R)/2: what differs between the speakers. Centred sounds (vocals, bass,
+   * kick, snare) cancel out of it, so it mostly holds wide-panned guitars. null for mono files.
+   */
+  side: Float32Array | null
   sampleRate: number
   duration: number
 }
@@ -25,7 +30,17 @@ export async function decodeFile(file: Blob, ctx: BaseAudioContext): Promise<Dec
  */
 export async function decodeBytes(bytes: ArrayBuffer, ctx: BaseAudioContext): Promise<DecodedAudio> {
   const buffer = await ctx.decodeAudioData(bytes)
-  return { buffer, mono: mixToMono(buffer), sampleRate: buffer.sampleRate, duration: buffer.duration }
+  return { buffer, mono: mixToMono(buffer), side: sideSignal(buffer), sampleRate: buffer.sampleRate, duration: buffer.duration }
+}
+
+/** (L − R) / 2 from the first two channels, or null for a mono file. */
+export function sideSignal(buffer: AudioBuffer): Float32Array | null {
+  if (buffer.numberOfChannels < 2) return null
+  const l = buffer.getChannelData(0)
+  const r = buffer.getChannelData(1)
+  const out = new Float32Array(buffer.length)
+  for (let i = 0; i < out.length; i++) out[i] = 0.5 * (l[i]! - r[i]!)
+  return out
 }
 
 /** Average of all channels. (Out-of-phase stereo content cancels, which is rare in mastered rock.) */

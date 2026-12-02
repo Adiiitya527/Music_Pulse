@@ -7,6 +7,8 @@ export interface AnalyzeRequest {
   type: 'analyze'
   /** Mono samples. Transferred, not copied: the main thread loses access after posting. */
   samples: Float32Array
+  /** The side signal (L−R)/2, or null for mono files. Also transferred. */
+  side: Float32Array | null
   sampleRate: number
   params: AnalysisParams
   gen: GenParams

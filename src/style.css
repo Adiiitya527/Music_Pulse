@@ -208,7 +208,7 @@ canvas {
   touch-action: none;
 }
 .plot {
-  height: min(52vh, 460px);
+  height: min(78vh, 700px);
   cursor: crosshair;
 }
 

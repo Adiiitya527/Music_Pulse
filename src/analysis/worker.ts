@@ -39,7 +39,7 @@ scope.onmessage = (event) => {
       }
     }
     // Analysis takes the first 90% of the bar, level generation the rest.
-    const result = analyzeSong(req.samples, req.sampleRate, req.params, (stage, f) => post(stage, f * 0.9))
+    const result = analyzeSong(req.samples, req.sampleRate, req.params, (stage, f) => post(stage, f * 0.9), req.side)
     post('Building level', 0.92)
     const gen = tryGenerate(genInputFrom(result), req.gen)
     const elapsedMs = performance.now() - t0
@@ -48,6 +48,8 @@ scope.onmessage = (event) => {
     const transfer: Transferable[] = [result.envelope.buffer, result.beats.buffer]
     for (const b of result.onsets.bands) transfer.push(b.flux.buffer, b.threshold.buffer, b.times.buffer, b.strengths.buffer)
     transfer.push(result.sections.novelty.buffer, result.sections.segmentTimes.buffer)
+    const inst = result.instruments
+    transfer.push(inst.bass.midi.buffer, inst.guitar.activity.buffer, inst.guitar.accents.buffer, inst.vocals.presence.buffer, inst.vocals.midi.buffer)
     scope.postMessage({ type: 'done', result, ...gen, elapsedMs }, transfer)
   } catch (err) {
     scope.postMessage({ type: 'error', message: err instanceof Error ? err.message : String(err) })

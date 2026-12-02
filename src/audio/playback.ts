@@ -33,6 +33,8 @@ export interface ClickTrack {
   /** Index of the next onset to schedule. */
   next: number
   sound: AudioBuffer
+  /** Optional per-event sounds (e.g. each bass note at its own pitch); falls back to `sound`. */
+  sounds?: AudioBuffer[]
   gain: GainNode
 }
 
@@ -84,12 +86,12 @@ export class Player {
   }
 
   /** Replaces the click tracks (e.g. after re-picking onsets with a new δ). */
-  setClickTracks(tracks: { times: Float32Array; enabled: boolean; sound: AudioBuffer }[]): void {
+  setClickTracks(tracks: { times: Float32Array; enabled: boolean; sound: AudioBuffer; sounds?: AudioBuffer[] }[]): void {
     for (const t of this.clickTracks) t.gain.disconnect()
     this.clickTracks = tracks.map((t) => {
       const gain = new GainNode(this.ctx, { gain: t.enabled ? 1 : 0 })
       gain.connect(this.clickBus)
-      return { times: t.times, enabled: t.enabled, sound: t.sound, gain, next: 0 }
+      return { times: t.times, enabled: t.enabled, sound: t.sound, sounds: t.sounds, gain, next: 0 }
     })
     if (this.playing) this.rescheduleClicks()
   }
@@ -218,10 +220,11 @@ export class Player {
     for (const track of this.clickTracks) {
       while (track.next < track.times.length && track.times[track.next] < horizon) {
         const songT = track.times[track.next]
+        const buffer = track.sounds?.[track.next] ?? track.sound
         track.next++
         const when = this.startCtxTime + (songT - this.startSongTime)
         if (when < this.ctx.currentTime) continue // too late, skip rather than play it late
-        const src = new AudioBufferSourceNode(this.ctx, { buffer: track.sound })
+        const src = new AudioBufferSourceNode(this.ctx, { buffer })
         src.connect(track.gain)
         src.start(when)
         this.scheduledClicks.add(src)

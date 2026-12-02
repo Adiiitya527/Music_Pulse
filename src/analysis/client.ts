@@ -38,12 +38,14 @@ export interface AnalyzeOutcome {
  */
 export function analyzeInWorker(
   samples: Float32Array,
+  side: Float32Array | null,
   sampleRate: number,
   params: AnalysisParams,
   gen: GenParams,
   onProgress: (stage: string, fraction: number) => void,
 ): Promise<AnalyzeOutcome> {
-  return runWorker<AnalyzeOutcome>({ type: 'analyze', samples, sampleRate, params, gen }, [samples.buffer], (msg, resolve, reject) => {
+  const transfer: Transferable[] = side ? [samples.buffer, side.buffer] : [samples.buffer]
+  return runWorker<AnalyzeOutcome>({ type: 'analyze', samples, side, sampleRate, params, gen }, transfer, (msg, resolve, reject) => {
     if (msg.type === 'progress') onProgress(msg.stage, msg.fraction)
     else if (msg.type === 'done') resolve({ result: msg.result, generated: msg.generated, genError: msg.genError, elapsedMs: msg.elapsedMs })
     else if (msg.type === 'error') reject(new Error(msg.message))

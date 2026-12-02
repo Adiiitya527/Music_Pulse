@@ -1,7 +1,7 @@
 import './style.css'
 import { analyzeInWorker, generateInWorker } from './analysis/client.ts'
 import { pickBandOnsets, type BandOnsets } from './analysis/onset.ts'
-import { DEFAULT_ANALYSIS, type AnalysisParams, type AnalysisResult } from './analysis/pipeline.ts'
+import { bandSpecFor, DEFAULT_ANALYSIS, type AnalysisParams, type AnalysisResult } from './analysis/pipeline.ts'
 import { decodeBytes } from './audio/decode.ts'
 import { makeMetronome } from './audio/metronome.ts'
 import { makeClickSound, Player } from './audio/playback.ts'
@@ -26,6 +26,17 @@ const BAND_STYLE: Record<string, { color: string; clickHz: number; clickDecay: n
 }
 /** The beat track: plotted as the combined envelope, heard as a woodblock-ish tock. */
 const BEAT_STYLE = { color: '#c9a6ff', clickHz: 1500, clickDecay: 0.02 }
+/**
+ * Instrument layers: plot colour and how each is heard. Bass notes play at their detected pitch
+ * (a wrong note sounds wrong, the fastest way to judge the pitch tracker); guitar accents are a
+ * bright tick; vocal phrases get a chime where each phrase starts.
+ */
+const LAYER_STYLE = {
+  bass: { color: '#7affc4', decay: 0.18 },
+  guitar: { color: '#ff7ab8', clickHz: 2600, decay: 0.012 },
+  vocals: { color: '#e8e9ee', clickHz: 1320, decay: 0.09 },
+}
+const LAYERS = ['bass', 'guitar', 'vocals'] as const
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
@@ -113,7 +124,7 @@ let ctx: AudioContext | null = null
 let player: Player | null = null
 let analysis: AnalysisResult | null = null
 const params: AnalysisParams = structuredClone(DEFAULT_ANALYSIS)
-const clickEnabled: Record<string, boolean> = { low: false, mid: false, high: false, beats: true }
+const clickEnabled: Record<string, boolean> = { low: false, mid: false, high: false, beats: true, bass: false, guitar: false, vocals: false }
 let loading = false
 type Mode = 'menu' | 'game' | 'debug'
 let mode: Mode = 'menu'
@@ -299,7 +310,8 @@ async function loadFile(file: Blob, name: string): Promise<void> {
       seed = (await library?.getMeta(id))?.seed ?? 1
       progress.show('Spectral analysis', 0)
       ;({ result, generated, genError, elapsedMs } = await analyzeInWorker(
-        decoded.mono, // transferred to the worker; don't touch it afterwards
+        decoded.mono, // transferred to the worker (with the side signal); don't touch them afterwards
+        decoded.side,
         decoded.sampleRate,
         params,
         { ...DEFAULT_GEN, seed },
@@ -383,6 +395,40 @@ function debugBands(): DebugBand[] {
     flux: analysis.envelope,
     times: analysis.beats,
   })
+  const inst = analysis.instruments
+  // Pitch rows fit the notes this song actually has (±3 semitones), so a riff isn't squashed flat.
+  const pitchRange = (m: Float32Array, lo: number, hi: number): [number, number] => {
+    let a = Infinity
+    let b = -Infinity
+    for (const v of m) if (!Number.isNaN(v)) [a, b] = [Math.min(a, v), Math.max(b, v)]
+    return a === Infinity ? [lo, hi] : [Math.floor(a) - 3, Math.ceil(b) + 3]
+  }
+  rows.push(
+    {
+      name: 'bass',
+      label: 'bass · pitch and notes',
+      color: LAYER_STYLE.bass.color,
+      flux: inst.bass.midi,
+      times: Float32Array.from(inst.bass.notes, (n) => n.start),
+      yRange: pitchRange(inst.bass.midi, 26, 54),
+    },
+    {
+      name: 'guitar',
+      label: `guitar · activity and accents${inst.guitar.source === 'stereo' ? '' : ' (mono: accents unavailable)'}`,
+      color: LAYER_STYLE.guitar.color,
+      flux: inst.guitar.activity,
+      times: inst.guitar.accents,
+      yRange: [0, 1],
+    },
+    {
+      name: 'vocals',
+      label: `vocals · pitch and phrases${inst.vocals.source === 'stereo' ? '' : ' (mono: less reliable)'}`,
+      color: LAYER_STYLE.vocals.color,
+      flux: inst.vocals.midi,
+      times: Float32Array.from(inst.vocals.phrases, (p) => p.start),
+      yRange: pitchRange(inst.vocals.midi, 45, 81),
+    },
+  )
   return rows
 }
 
@@ -480,7 +526,22 @@ function updateClickTracks(): void {
     enabled: clickEnabled.beats ?? true,
     sound: makeClickSound(audioCtx, BEAT_STYLE.clickHz, BEAT_STYLE.clickDecay),
   })
-  player.setClickTracks(tracks)
+  // Instrument layers. Bass: one tone per note at its own pitch (buffers cached per note number).
+  const inst = analysis.instruments
+  const toneCache = new Map<number, AudioBuffer>()
+  const bassTone = (midi: number) => {
+    let b = toneCache.get(midi)
+    if (!b) toneCache.set(midi, (b = makeClickSound(audioCtx, 440 * 2 ** ((midi - 69) / 12), LAYER_STYLE.bass.decay)))
+    return b
+  }
+  const bassSounds = inst.bass.notes.map((n) => bassTone(n.midi))
+  const silent = makeClickSound(audioCtx, 100, 0.001, 0)
+  const layerTracks: { times: Float32Array; enabled: boolean; sound: AudioBuffer; sounds?: AudioBuffer[] }[] = [
+    { times: Float32Array.from(inst.bass.notes, (n) => n.start), enabled: clickEnabled.bass ?? false, sound: bassSounds[0] ?? silent, sounds: bassSounds },
+    { times: inst.guitar.accents, enabled: clickEnabled.guitar ?? false, sound: makeClickSound(audioCtx, LAYER_STYLE.guitar.clickHz, LAYER_STYLE.guitar.decay) },
+    { times: Float32Array.from(inst.vocals.phrases, (p) => p.start), enabled: clickEnabled.vocals ?? false, sound: makeClickSound(audioCtx, LAYER_STYLE.vocals.clickHz, LAYER_STYLE.vocals.decay) },
+  ]
+  player.setClickTracks([...tracks, ...layerTracks])
 }
 
 /** One card per band: click toggle, δ slider (re-picks peaks live), onset count. */
@@ -520,7 +581,8 @@ function buildBandControls(): void {
       spec.delta = Number(slider.value)
       // Flux doesn't depend on δ, so just re-threshold and re-pick: a few ms, no re-analysis.
       const { onsets } = analysis
-      const updated = pickBandOnsets(onsets.bands[i]!.flux, spec, params.onset, onsets.frameDuration)
+      // Same timing correction as the pipeline (percussive bands differ): see bandSpecFor.
+      const updated = pickBandOnsets(onsets.bands[i]!.flux, bandSpecFor(params, i), params.onset, onsets.frameDuration)
       onsets.bands[i] = updated
       refresh(updated)
       debugView.updateBands(debugBands())
@@ -553,6 +615,39 @@ function buildBandControls(): void {
     player?.setClickEnabled(beatIndex, check.checked)
   })
   container.append(card)
+
+  // Instrument layer cards: a click toggle and what was found (and how reliable it is).
+  const inst = analysis.instruments
+  const info = {
+    bass: `${inst.bass.notes.length} notes`,
+    guitar: inst.guitar.source === 'stereo' ? `${inst.guitar.accents.length} accents` : 'mono file: accents unavailable',
+    vocals: `${inst.vocals.phrases.length} phrases${inst.vocals.source === 'stereo' ? '' : ' (mono: less reliable)'}`,
+  }
+  const note = {
+    bass: 'Clicks play each detected note at its pitch.',
+    guitar: inst.guitar.source === 'stereo' ? `From the stereo side signal (width ${inst.stereoWidth.toFixed(2)}).` : 'Needs a stereo file.',
+    vocals: 'Chime at the start of each sung phrase.',
+  }
+  LAYERS.forEach((name, i) => {
+    const idx = beatIndex + 1 + i
+    const c = document.createElement('div')
+    c.className = 'band'
+    c.style.setProperty('--band', LAYER_STYLE[name].color)
+    c.innerHTML = `
+      <div class="band-head">
+        <span class="swatch"></span>
+        <strong>${name}</strong>
+        <span class="count">${info[name]}</span>
+      </div>
+      <label class="check"><input type="checkbox" ${clickEnabled[name] ? 'checked' : ''} /> clicks</label>
+      <p class="muted card-note">${note[name]}</p>`
+    const box = c.querySelector<HTMLInputElement>('input[type=checkbox]')!
+    box.addEventListener('change', () => {
+      clickEnabled[name] = box.checked
+      player?.setClickEnabled(idx, box.checked)
+    })
+    container.append(c)
+  })
   updateClickTracks()
 }
 

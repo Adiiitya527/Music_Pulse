@@ -20,6 +20,11 @@ export interface DebugBand {
   threshold?: Float32Array
   /** Marker times: onsets for band rows, beats for the envelope row. */
   times: Float32Array
+  /**
+   * Fixed value range for the row (e.g. a MIDI pitch range for the bass and vocal rows) instead
+   * of 0 … a high percentile. NaN values are gaps (no note detected), drawn as breaks in the line.
+   */
+  yRange?: [number, number]
 }
 
 /** Level markers in the debug plot, by pattern. */
@@ -48,6 +53,7 @@ export class DebugView {
   private readonly overview: HTMLCanvasElement
   private bands: DebugBand[] = []
   private yMax: number[] = []
+  private yMin: number[] = []
   private frameDuration = 1
   private duration = 0
   private overviewImage: HTMLCanvasElement | null = null
@@ -123,7 +129,8 @@ export class DebugView {
   updateBands(bands: DebugBand[]): void {
     this.bands = bands
     // Fixed y-scale per row from a high percentile, so one huge spike doesn't flatten the rest.
-    this.yMax = bands.map((b) => Math.max(percentile(b.flux, 0.995) * 1.15, (b.threshold ? maxOf(b.threshold) : 0) * 0.6, 1e-3))
+    this.yMax = bands.map((b) => (b.yRange ? b.yRange[1] : Math.max(percentile(b.flux, 0.995) * 1.15, (b.threshold ? maxOf(b.threshold) : 0) * 0.6, 1e-3)))
+    this.yMin = bands.map((b) => (b.yRange ? b.yRange[0] : 0))
     this.resize()
     this.renderOverviewImage()
     this.draw(this.lastPlayhead)
@@ -168,12 +175,14 @@ export class DebugView {
       const n = band.flux.length
       g.fillStyle = band.color
       const yMax = this.yMax[b]!
+      const yMin = this.yMin[b]!
       for (let x = 0; x < width; x++) {
         const f0 = Math.floor((x / width) * n)
         const f1 = Math.max(f0 + 1, Math.floor(((x + 1) / width) * n))
-        let m = 0
-        for (let f = f0; f < f1 && f < n; f++) if (band.flux[f] > m) m = band.flux[f]
-        const h = Math.min(1, m / yMax) * (rowH - 2)
+        let m = -Infinity
+        for (let f = f0; f < f1 && f < n; f++) if (band.flux[f]! > m) m = band.flux[f]! // NaN never wins
+        if (m === -Infinity) continue
+        const h = Math.max(0, Math.min(1, (m - yMin) / (yMax - yMin))) * (rowH - 2)
         g.fillRect(x, (b + 1) * rowH - 1 - h, 1, h)
       }
     })
@@ -275,8 +284,9 @@ export class DebugView {
     this.bands.forEach((band, b) => {
       const top = b * rowH
       const pad = 6 * dpr
-      const yScale = (rowH - 2 * pad) / this.yMax[b]!
-      const valToY = (v: number) => top + rowH - pad - Math.min(v, this.yMax[b]! * 1.05) * yScale
+      const yScale = (rowH - 2 * pad) / (this.yMax[b]! - this.yMin[b]!)
+      const yMin = this.yMin[b]!
+      const valToY = (v: number) => top + rowH - pad - Math.max(0, Math.min(v - yMin, (this.yMax[b]! - yMin) * 1.05)) * yScale
       const f1 = Math.min(band.flux.length, Math.ceil((t0 + this.viewSeconds) / this.frameDuration) + 2)
 
       // Onset markers (behind the curve)
@@ -372,28 +382,38 @@ export class DebugView {
     valToY: (v: number) => number,
     width: number,
   ): void {
+    // NaN values are gaps: lift the pen and start a new segment after them.
     g.beginPath()
     const framesPerPx = (f1 - f0) / width
+    let penDown = false
     if (framesPerPx <= 1.5) {
       for (let f = f0; f < f1; f++) {
+        const v = data[f]!
+        if (Number.isNaN(v)) {
+          penDown = false
+          continue
+        }
         const x = secToX(f * this.frameDuration)
-        const y = valToY(data[f])
-        if (f === f0) g.moveTo(x, y)
-        else g.lineTo(x, y)
+        const y = valToY(v)
+        if (penDown) g.lineTo(x, y)
+        else g.moveTo(x, y)
+        penDown = true
       }
       return
     }
-    let first = true
     for (let px = 0; px < width; px++) {
       const a = f0 + Math.floor(px * framesPerPx)
       const b = Math.min(f1, f0 + Math.floor((px + 1) * framesPerPx))
-      let m = 0
-      for (let f = a; f < b; f++) if (data[f] > m) m = data[f]
+      let m = -Infinity
+      for (let f = a; f < b; f++) if (data[f]! > m) m = data[f]!
+      if (m === -Infinity) {
+        penDown = false
+        continue
+      }
       const y = valToY(m)
-      if (first) {
-        g.moveTo(px, y)
-        first = false
-      } else g.lineTo(px, y)
+      if (penDown) g.lineTo(px, y)
+      else g.moveTo(px, y)
+      penDown = true
     }
   }
 }
