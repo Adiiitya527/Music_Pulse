@@ -140,9 +140,25 @@ export function levelGain(signal: Float32Array, targetRms: number): number {
  */
 export const ENERGY_BAND_EDGES_HZ = [40, 85, 179, 379, 800, 1693, 3580, 7570, 16000]
 
+/**
+ * A stored slice of the magnitude spectrogram: frames × bins (row-major), bins 0 … bins−1,
+ * already scaled by the level-normalisation gain (so log(1 + γ·m) means the same as in the flux).
+ */
+export interface Spectrogram {
+  data: Float32Array
+  frames: number
+  bins: number
+  /** Seconds per frame (hop / sampleRate). */
+  frameDuration: number
+  /** Hz per bin (sampleRate / frameSize). */
+  binHz: number
+}
+
 export interface FrameData {
   /** Per onset band: spectral flux F_b[t]. */
   flux: Float32Array[]
+  /** Only when requested (keepSpectrumHz): magnitudes up to that frequency, for the instrument layers. */
+  spectrum?: Spectrogram
   /**
    * Per energy band (ENERGY_BAND_EDGES_HZ): log10 of the mean power per bin, after level
    * normalisation. Used for section detection.
@@ -160,10 +176,13 @@ export function computeFrameData(
   stftParams: StftParams,
   params: OnsetParams,
   onProgress?: (fraction: number) => void,
+  keepSpectrumHz = 0,
 ): FrameData {
   const { frameSize, hopSize } = stftParams
   const numFrames = frameCount(signal.length, hopSize)
   const bins = frameSize / 2 + 1
+  const keepBins = keepSpectrumHz > 0 ? Math.min(bins, Math.ceil((keepSpectrumHz * frameSize) / sampleRate) + 1) : 0
+  const kept = keepBins ? new Float32Array(numFrames * keepBins) : null
   const ranges = params.bands.map((b) => bandBins(b.loHz, b.hiHz, frameSize, sampleRate))
   const flux = params.bands.map(() => new Float32Array(numFrames))
   // Energy bands above Nyquist (e.g. 7.5–16 kHz at a 22 kHz sample rate) are clipped by bandBins.
@@ -215,13 +234,21 @@ export function computeFrameData(
       // 1e-10 floor = −100 dB, so digital silence gives a finite value.
       energy[e]![t] = Math.log10(1e-10 + (gainSq * p) / (hi - lo + 1))
     }
+    if (kept) {
+      const base = t * keepBins
+      for (let k = 0; k < keepBins; k++) kept[base + k] = mag[k] * gain
+    }
     const tmp = prev
     prev = cur
     cur = tmp
     if (onProgress && t % progressEvery === 0) onProgress(t / numFrames)
   })
   onProgress?.(1)
-  return { flux, energy }
+  const out: FrameData = { flux, energy }
+  if (kept) {
+    out.spectrum = { data: kept, frames: numFrames, bins: keepBins, frameDuration: hopSize / sampleRate, binHz: sampleRate / frameSize }
+  }
+  return out
 }
 
 /** Just the onset-band flux (see computeFrameData). */
