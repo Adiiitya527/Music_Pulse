@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320" role="img" aria-label="Verifier timing windows per obstacle compared with brute force, against the 60 ms minimum">
+<title>Verifier timing windows per obstacle compared with brute force, against the 60 ms minimum</title>
+<style>
+  svg { --surface:#ffffff; --ink:#191919; --ink2:#666666; --grid:#e7e7e7; --axis:#c2c2c2;
+        --s1:#257de0; --s2:#f47230; --s3:#00b894;
+        --d0:#a32021; --d1:#ec4647; --d2:#f29a9a; --d3:#f6c9c9; --d4:#efefef; --d5:#b6d5f8; --d6:#6aabf1; --d7:#257de0; --d8:#0f4a96; }
+  @media (prefers-color-scheme: dark) {
+    svg { --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747;
+          --s1:#338ced; --s2:#e76624; --s3:#00a888;
+          --d0:#ff8a8a; --d1:#eb6263; --d2:#a8484a; --d3:#5e3436; --d4:#383838; --d5:#24406a; --d6:#1b64be; --d7:#338ced; --d8:#9dc8f7; }
+  }
+  text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 12px; fill: var(--ink2); }
+  .title { fill: var(--ink); font-size: 15px; font-weight: 600; }
+  .sub { fill: var(--ink2); font-size: 12px; }
+  .label { fill: var(--ink); font-size: 12px; }
+  .grid { stroke: var(--grid); stroke-width: 1; }
+  .axis { stroke: var(--axis); stroke-width: 1; }
+</style>
+<rect width="100%" height="100%" rx="10" style="fill:var(--surface)"/>
+<text x="24" y="32" class="title" text-anchor="start">How much timing slack each obstacle gives</text>
+<text x="24" y="52" class="sub" text-anchor="start">Timing window measured by the verifier (graph search with the game’s physics) vs. brute force over every takeoff step.</text>
+<line x1="200" y1="90" x2="200" y2="260" style="stroke:var(--grid)"/>
+<text x="200" y="284" class="" text-anchor="middle">0</text>
+<line x1="250" y1="90" x2="250" y2="260" style="stroke:var(--grid)"/>
+<text x="250" y="284" class="" text-anchor="middle">50</text>
+<line x1="300" y1="90" x2="300" y2="260" style="stroke:var(--grid)"/>
+<text x="300" y="284" class="" text-anchor="middle">100</text>
+<line x1="350" y1="90" x2="350" y2="260" style="stroke:var(--grid)"/>
+<text x="350" y="284" class="" text-anchor="middle">150</text>
+<line x1="400" y1="90" x2="400" y2="260" style="stroke:var(--grid)"/>
+<text x="400" y="284" class="" text-anchor="middle">200</text>
+<line x1="450" y1="90" x2="450" y2="260" style="stroke:var(--grid)"/>
+<text x="450" y="284" class="" text-anchor="middle">250</text>
+<line x1="500" y1="90" x2="500" y2="260" style="stroke:var(--grid)"/>
+<text x="500" y="284" class="" text-anchor="middle">300</text>
+<line x1="550" y1="90" x2="550" y2="260" style="stroke:var(--grid)"/>
+<text x="550" y="284" class="" text-anchor="middle">350</text>
+<text x="380" y="306" class="" text-anchor="middle">takeoff window (ms)</text>
+<text x="188" y="113" class="label" text-anchor="end">step up onto a block</text>
+<path d="M200 96H529.3Q533.3 96 533.3 100V118Q533.3 122 529.3 122H200Z" style="fill:var(--s1)"/>
+<text x="541.3" y="113" class="label" text-anchor="start">333 ms (brute force: 333)</text>
+<text x="188" y="157" class="label" text-anchor="end">single spike</text>
+<path d="M200 140H446Q450 140 450 144V162Q450 166 446 166H200Z" style="fill:var(--s1)"/>
+<text x="458" y="157" class="label" text-anchor="start">250 ms (brute force: 250)</text>
+<text x="188" y="201" class="label" text-anchor="end">double spike</text>
+<path d="M200 184H346Q350 184 350 188V206Q350 210 346 210H200Z" style="fill:var(--s1)"/>
+<text x="358" y="201" class="label" text-anchor="start">150 ms (brute force: 150)</text>
+<text x="188" y="245" class="label" text-anchor="end">triple spike</text>
+<path d="M200 228H246Q250 228 250 232V250Q250 254 246 254H200Z" style="fill:var(--s1)"/>
+<text x="268" y="245" class="label" text-anchor="start">50 ms (brute force: 50) · too tight, rejected</text>
+<line x1="260" y1="84" x2="260" y2="260" style="stroke:var(--ink);stroke-width:1.5;stroke-dasharray:4 3"/>
+<text x="264" y="78" class="" text-anchor="start">minimum fair window: 60 ms</text>
+</svg>

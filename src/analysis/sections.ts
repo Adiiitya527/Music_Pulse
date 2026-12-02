@@ -37,6 +37,8 @@ export interface SectionParams {
   labelSimilarity: number
   /** Sections whose loudness z-score exceeds this are flagged high-energy. */
   highEnergyZ: number
+  /** Also return the self-similarity matrix (for figures and debugging; off in the app). */
+  keepMatrix?: boolean
 }
 
 export const DEFAULT_SECTIONS: SectionParams = {
@@ -67,6 +69,8 @@ export interface SectionResult {
   /** Segment start times (s) and their novelty, for the debug plot. */
   segmentTimes: Float32Array
   novelty: Float32Array
+  /** Only with params.keepMatrix: the B×B cosine similarity matrix, row-major. */
+  matrix?: { size: number; values: Float64Array }
 }
 
 export function detectSections(
@@ -120,17 +124,7 @@ export function detectSections(
   const feats = smoothRows(z, params.smoothSegments)
 
   // 3. Self-similarity matrix (cosine).
-  const norms = feats.map((v) => Math.hypot(...v) || 1)
-  const S = new Float64Array(B * B)
-  for (let i = 0; i < B; i++) {
-    for (let j = i; j < B; j++) {
-      let dot = 0
-      for (let d = 0; d < dims; d++) dot += feats[i]![d]! * feats[j]![d]!
-      const c = dot / (norms[i]! * norms[j]!)
-      S[i * B + j] = c
-      S[j * B + i] = c
-    }
-  }
+  const S = cosineSimilarityMatrix(feats)
 
   // 4. Foote novelty with a Gaussian-tapered checkerboard kernel.
   const segDur = duration / B
@@ -206,7 +200,27 @@ export function detectSections(
     }
   })
 
-  return { sections, segmentTimes: Float32Array.from(bounds.slice(0, -1)), novelty }
+  const result: SectionResult = { sections, segmentTimes: Float32Array.from(bounds.slice(0, -1)), novelty }
+  if (params.keepMatrix) result.matrix = { size: B, values: S }
+  return result
+}
+
+/** S[i][j] = cosine similarity of feature rows i and j (row-major B×B). */
+export function cosineSimilarityMatrix(feats: Float64Array[]): Float64Array {
+  const B = feats.length
+  const dims = feats[0]?.length ?? 0
+  const norms = feats.map((v) => Math.hypot(...v) || 1)
+  const S = new Float64Array(B * B)
+  for (let i = 0; i < B; i++) {
+    for (let j = i; j < B; j++) {
+      let dot = 0
+      for (let d = 0; d < dims; d++) dot += feats[i]![d]! * feats[j]![d]!
+      const c = dot / (norms[i]! * norms[j]!)
+      S[i * B + j] = c
+      S[j * B + i] = c
+    }
+  }
+  return S
 }
 
 function single(duration: number, envelope: Float32Array, frameDuration: number): SectionResult {

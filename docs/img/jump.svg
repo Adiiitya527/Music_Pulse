@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" width="760" height="380" role="img" aria-label="The cube jump arc per physics step compared with the continuous parabola">
+<title>The cube jump arc per physics step compared with the continuous parabola</title>
+<style>
+  svg { --surface:#ffffff; --ink:#191919; --ink2:#666666; --grid:#e7e7e7; --axis:#c2c2c2;
+        --s1:#257de0; --s2:#f47230; --s3:#00b894;
+        --d0:#a32021; --d1:#ec4647; --d2:#f29a9a; --d3:#f6c9c9; --d4:#efefef; --d5:#b6d5f8; --d6:#6aabf1; --d7:#257de0; --d8:#0f4a96; }
+  @media (prefers-color-scheme: dark) {
+    svg { --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747;
+          --s1:#338ced; --s2:#e76624; --s3:#00a888;
+          --d0:#ff8a8a; --d1:#eb6263; --d2:#a8484a; --d3:#5e3436; --d4:#383838; --d5:#24406a; --d6:#1b64be; --d7:#338ced; --d8:#9dc8f7; }
+  }
+  text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 12px; fill: var(--ink2); }
+  .title { fill: var(--ink); font-size: 15px; font-weight: 600; }
+  .sub { fill: var(--ink2); font-size: 12px; }
+  .label { fill: var(--ink); font-size: 12px; }
+  .grid { stroke: var(--grid); stroke-width: 1; }
+  .axis { stroke: var(--axis); stroke-width: 1; }
+</style>
+<rect width="100%" height="100%" rx="10" style="fill:var(--surface)"/>
+<text x="24" y="32" class="title" text-anchor="start">The cube’s jump, step by step</text>
+<text x="24" y="52" class="sub" text-anchor="start">240 Hz physics with g = 3/2048 blocks/step² (a dyadic number), so every height is exact in floating point.</text>
+<line x1="60" y1="280" x2="736" y2="280" style="stroke:var(--grid)"/>
+<text x="52" y="284" class="" text-anchor="end">0.0</text>
+<line x1="60" y1="238.3" x2="736" y2="238.3" style="stroke:var(--grid)"/>
+<text x="52" y="242.3" class="" text-anchor="end">0.5</text>
+<line x1="60" y1="196.7" x2="736" y2="196.7" style="stroke:var(--grid)"/>
+<text x="52" y="200.7" class="" text-anchor="end">1.0</text>
+<line x1="60" y1="155" x2="736" y2="155" style="stroke:var(--grid)"/>
+<text x="52" y="159" class="" text-anchor="end">1.5</text>
+<line x1="60" y1="113.3" x2="736" y2="113.3" style="stroke:var(--grid)"/>
+<text x="52" y="117.3" class="" text-anchor="end">2.0</text>
+<line x1="60" y1="280" x2="736" y2="280" style="stroke:var(--axis)"/>
+<line x1="60" y1="280" x2="60" y2="284" style="stroke:var(--axis)"/>
+<text x="60" y="298" class="" text-anchor="middle">0</text>
+<line x1="179.6" y1="280" x2="179.6" y2="284" style="stroke:var(--axis)"/>
+<text x="179.6" y="298" class="" text-anchor="middle">20</text>
+<line x1="299.3" y1="280" x2="299.3" y2="284" style="stroke:var(--axis)"/>
+<text x="299.3" y="298" class="" text-anchor="middle">40</text>
+<line x1="418.9" y1="280" x2="418.9" y2="284" style="stroke:var(--axis)"/>
+<text x="418.9" y="298" class="" text-anchor="middle">60</text>
+<line x1="538.6" y1="280" x2="538.6" y2="284" style="stroke:var(--axis)"/>
+<text x="538.6" y="298" class="" text-anchor="middle">80</text>
+<line x1="658.2" y1="280" x2="658.2" y2="284" style="stroke:var(--axis)"/>
+<text x="658.2" y="298" class="" text-anchor="middle">100</text>
+<text x="398" y="320" class="" text-anchor="middle">physics step (1 step = 1/240 s)</text>
+<path d="M60 280L63 276.7L66 273.5L69 270.2L72 267.1L75 263.9L77.9 260.8L80.9 257.7L83.9 254.6L86.9 251.6L89.9 248.6L92.9 245.6L95.9 242.6L98.9 239.7L101.9 236.8L104.9 234L107.9 231.2L110.8 228.4L113.8 225.6L116.8 222.9L119.8 220.2L122.8 217.5L125.8 214.9L128.8 212.3L131.8 209.7L134.8 207.1L137.8 204.6L140.8 202.1L143.8 199.7L146.7 197.3L149.7 194.9L152.7 192.5L155.7 190.2L158.7 187.9L161.7 185.6L164.7 183.3L167.7 181.1L170.7 178.9L173.7 176.8L176.7 174.7L179.6 172.6L182.6 170.5L185.6 168.5L188.6 166.5L191.6 164.5L194.6 162.6L197.6 160.7L200.6 158.8L203.6 157L206.6 155.1L209.6 153.4L212.5 151.6L215.5 149.9L218.5 148.2L221.5 146.5L224.5 144.9L227.5 143.3L230.5 141.7L233.5 140.2L236.5 138.7L239.5 137.2L242.5 135.7L245.5 134.3L248.4 132.9L251.4 131.6L254.4 130.2L257.4 128.9L260.4 127.7L263.4 126.4L266.4 125.2L269.4 124.1L272.4 122.9L275.4 121.8L278.4 120.7L281.3 119.7L284.3 118.6L287.3 117.6L290.3 116.7L293.3 115.8L296.3 114.9L299.3 114L302.3 113.1L305.3 112.3L308.3 111.6L311.3 110.8L314.2 110.1L317.2 109.4L320.2 108.8L323.2 108.1L326.2 107.5L329.2 107L332.2 106.4L335.2 105.9L338.2 105.5L341.2 105L344.2 104.6L347.2 104.2L350.1 103.9L353.1 103.5L356.1 103.3L359.1 103L362.1 102.8L365.1 102.6L368.1 102.4L371.1 102.3L374.1 102.2L377.1 102.1L380.1 102L383 102L386 102L389 102.1L392 102.2L395 102.3L398 102.4L401 102.6L404 102.8L407 103L410 103.3L413 103.5L415.9 103.9L418.9 104.2L421.9 104.6L424.9 105L427.9 105.5L430.9 105.9L433.9 106.4L436.9 107L439.9 107.5L442.9 108.1L445.9 108.8L448.8 109.4L451.8 110.1L454.8 110.8L457.8 111.6L460.8 112.3L463.8 113.1L466.8 114L469.8 114.9L472.8 115.8L475.8 116.7L478.8 117.6L481.8 118.6L484.7 119.7L487.7 120.7L490.7 121.8L493.7 122.9L496.7 124.1L499.7 125.2L502.7 126.4L505.7 127.7L508.7 128.9L511.7 130.2L514.7 131.6L517.6 132.9L520.6 134.3L523.6 135.7L526.6 137.2L529.6 138.7L532.6 140.2L535.6 141.7L538.6 143.3L541.6 144.9L544.6 146.5L547.6 148.2L550.5 149.9L553.5 151.6L556.5 153.4L559.5 155.1L562.5 157L565.5 158.8L568.5 160.7L571.5 162.6L574.5 164.5L577.5 166.5L580.5 168.5L583.5 170.5L586.4 172.6L589.4 174.7L592.4 176.8L595.4 178.9L598.4 181.1L601.4 183.3L604.4 185.6L607.4 187.9L610.4 190.2L613.4 192.5L616.4 194.9L619.3 197.3L622.3 199.7L625.3 202.1L628.3 204.6L631.3 207.1L634.3 209.7L637.3 212.3L640.3 214.9L643.3 217.5L646.3 220.2L649.3 222.9L652.2 225.6L655.2 228.4L658.2 231.2L661.2 234L664.2 236.8L667.2 239.7L670.2 242.6L673.2 245.6L676.2 248.6L679.2 251.6L682.2 254.6L685.2 257.7L688.1 260.8L691.1 263.9L694.1 267.1L697.1 270.2L700.1 273.5L703.1 276.7L706.1 280L709.1 280" style="fill:none;stroke-linejoin:round;stroke-linecap:round;stroke:var(--ink2);stroke-width:1.5;stroke-dasharray:5 4"/>
+<path d="M60 280L66 273.5L72 267.2L77.9 261L83.9 254.9L89.9 248.9L95.9 243L101.9 237.3L107.9 231.7L113.8 226.2L119.8 220.8L125.8 215.5L131.8 210.4L137.8 205.4L143.8 200.5L149.7 195.8L155.7 191.1L161.7 186.6L167.7 182.2L173.7 177.9L179.6 173.8L185.6 169.8L191.6 165.9L197.6 162.1L203.6 158.4L209.6 154.9L215.5 151.5L221.5 148.2L227.5 145L233.5 141.9L239.5 139L245.5 136.2L251.4 133.5L257.4 131L263.4 128.5L269.4 126.2L275.4 124L281.3 121.9L287.3 120L293.3 118.1L299.3 116.4L305.3 114.8L311.3 113.4L317.2 112L323.2 110.8L329.2 109.7L335.2 108.7L341.2 107.9L347.2 107.1L353.1 106.5L359.1 106L365.1 105.7L371.1 105.4L377.1 105.3L383 105.3L389 105.4L395 105.7L401 106L407 106.5L413 107.1L418.9 107.9L424.9 108.7L430.9 109.7L436.9 110.8L442.9 112L448.8 113.4L454.8 114.8L460.8 116.4L466.8 118.1L472.8 120L478.8 121.9L484.7 124L490.7 126.2L496.7 128.5L502.7 131L508.7 133.5L514.7 136.2L520.6 139L526.6 141.9L532.6 145L538.6 148.2L544.6 151.5L550.5 154.9L556.5 158.4L562.5 162.1L568.5 165.9L574.5 169.8L580.5 173.8L586.4 177.9L592.4 182.2L598.4 186.6L604.4 191.1L610.4 195.8L616.4 200.5L622.3 205.4L628.3 210.4L634.3 215.5L640.3 220.8L646.3 226.2L652.2 231.7L658.2 237.3L664.2 243L670.2 248.9L676.2 254.9L682.2 261L688.1 267.2L694.1 273.5L700.1 280L706.1 280L712.1 280L718.1 280L724 280L730 280L736 280" style="fill:none;stroke-linejoin:round;stroke-linecap:round;stroke:var(--s1);stroke-width:2"/>
+<circle cx="383" cy="105.3" r="5" style="fill:var(--s1);stroke:var(--surface);stroke-width:2"/>
+<text x="393" y="95.3" class="label" text-anchor="start">apex 2.09619140625 blocks, exactly, at step 54</text>
+<circle cx="700.1" cy="280" r="5" style="fill:var(--s1);stroke:var(--surface);stroke-width:2"/>
+<text x="656.1" y="213.3" class="label" text-anchor="end">lands on y = 0 exactly at step 107</text>
+<line x1="660.1" y1="220" x2="694.1" y2="272" style="stroke:var(--ink2);stroke-width:1"/>
+<line x1="60" y1="356" x2="82" y2="356" style="stroke:var(--s1);stroke-width:2"/>
+<text x="88" y="360" class="" text-anchor="start">what the game simulates (semi-implicit Euler)</text>
+<line x1="390" y1="356" x2="412" y2="356" style="stroke:var(--ink2);stroke-width:1.5;stroke-dasharray:5 4"/>
+<text x="418" y="360" class="" text-anchor="start">continuous parabola, same v₀ and g (lands at step 108)</text>
+</svg>

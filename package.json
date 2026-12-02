@@ -1,7 +1,9 @@
 {
   "name": "pulse",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "Browser rhythm-platformer: drop in a song, get a level built on its drums, proven beatable.",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +11,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/vitest.mjs run",
-    "test:watch": "node scripts/vitest.mjs"
+    "test:watch": "node scripts/vitest.mjs",
+    "plots": "node scripts/plots.ts"
   },
   "devDependencies": {
     "@vitejs/devtools": "^0.8.3",

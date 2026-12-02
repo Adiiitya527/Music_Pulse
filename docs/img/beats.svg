@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-label="Beat tracking: onset envelope, tracked beats and true beats with dropped hits">
+<title>Beat tracking: onset envelope, tracked beats and true beats with dropped hits</title>
+<style>
+  svg { --surface:#ffffff; --ink:#191919; --ink2:#666666; --grid:#e7e7e7; --axis:#c2c2c2;
+        --s1:#257de0; --s2:#f47230; --s3:#00b894;
+        --d0:#a32021; --d1:#ec4647; --d2:#f29a9a; --d3:#f6c9c9; --d4:#efefef; --d5:#b6d5f8; --d6:#6aabf1; --d7:#257de0; --d8:#0f4a96; }
+  @media (prefers-color-scheme: dark) {
+    svg { --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747;
+          --s1:#338ced; --s2:#e76624; --s3:#00a888;
+          --d0:#ff8a8a; --d1:#eb6263; --d2:#a8484a; --d3:#5e3436; --d4:#383838; --d5:#24406a; --d6:#1b64be; --d7:#338ced; --d8:#9dc8f7; }
+  }
+  text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 12px; fill: var(--ink2); }
+  .title { fill: var(--ink); font-size: 15px; font-weight: 600; }
+  .sub { fill: var(--ink2); font-size: 12px; }
+  .label { fill: var(--ink); font-size: 12px; }
+  .grid { stroke: var(--grid); stroke-width: 1; }
+  .axis { stroke: var(--axis); stroke-width: 1; }
+</style>
+<rect width="100%" height="100%" rx="10" style="fill:var(--surface)"/>
+<text x="24" y="32" class="title" text-anchor="start">Beat tracking by dynamic programming</text>
+<text x="24" y="52" class="sub" text-anchor="start">120 BPM drum loop with 30% of hits removed. Tracked beats keep time through the gaps (Ellis 2007).</text>
+<line x1="85.8" y1="74" x2="85.8" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="144.7" y1="74" x2="144.7" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="203" y1="74" x2="203" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="260.7" y1="74" x2="260.7" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="318.2" y1="74" x2="318.2" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="376.6" y1="74" x2="376.6" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="434.4" y1="74" x2="434.4" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="492.6" y1="74" x2="492.6" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="550.4" y1="74" x2="550.4" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="608.4" y1="74" x2="608.4" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="666.3" y1="74" x2="666.3" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<line x1="724.3" y1="74" x2="724.3" y2="220" style="stroke:var(--s2);stroke-width:2"/>
+<path d="M39 212.8L41 217.9L42 220L43 220L45 220L46 220L47 220L49 220L50 220L51 220L53 220L54 220L55 220L57 220L58 220L59 220L61 220L62 220L64 220L65 220L66 220L68 220L69 220L70 220L72 220L73 220L74 220L76 220L77 220L78 220L80 220L81 220L82 220L84 220L85 220L86 220L88 220L89 220L90 220L92 218L93 220L95 220L96 220L97 220L99 220L100 220L101 220L103 217.8L104 219.9L105 220L107 220L108 219.8L109 220L111 217.5L112 220L113 220L115 218.9L116 220L117 218.8L119 220L120 218.3L121 220L123 219.6L124 220L125 220L127 219.9L128 217.5L130 219.3L131 220L132 220L134 220L135 220L136 217.7L138 219.8L139 219.2L140 220L142 220L143 219.4L144 219.2L146 220L147 220L148 218.5L150 220L151 220L152 219.4L154 220L155 217.4L156 220L158 220L159 218.2L160 219.7L162 220L163 220L165 219.5L166 220L167 220L169 220L170 220L171 217.7L173 218.1L174 220L175 220L177 219.9L178 219.9L179 218.7L181 217.7L182 220L183 220L185 218.5L186 219.8L187 220L189 219.9L190 220L191 220L193 219.1L194 219.8L196 220L197 217.7L198 220L200 220L201 220L202 220L204 220L205 220L206 220L208 220L209 220L210 220L212 220L213 220L214 220L216 220L217 220L218 220L220 220L221 220L222 220L224 220L225 220L226 220L228 220L229 220L231 220L232 220L233 220L235 220L236 220L237 220L239 220L240 220L241 220L243 220L244 220L245 220L247 220L248 220L249 220L251 220L252 220L253 220L255 220L256 220L257 220L259 166.7L260 133.1L261 208.9L263 220L264 203.3L266 215.3L267 212.6L268 211.2L270 217.1L271 220L272 219.8L274 220L275 220L276 220L278 217.4L279 220L280 220L282 220L283 220L284 220L286 220L287 220L288 220L290 220L291 220L292 220L294 220L295 220L297 220L298 220L299 220L301 220L302 220L303 220L305 220L306 220L307 220L309 220L310 220L311 220L313 220L314 220L315 220L317 129.2L318 129.2L319 215.1L321 220L322 219.7L323 220L325 220L326 220L327 220L329 220L330 220L332 220L333 220L334 220L336 220L337 220L338 220L340 220L341 213.4L342 220L344 220L345 220L346 220L348 220L349 220L350 220L352 220L353 220L354 220L356 220L357 220L358 220L360 220L361 220L363 220L364 220L365 220L367 220L368 220L369 220L371 220L372 220L373 220L375 177.5L376 119.2L377 199.6L379 219.3L380 211L381 210.7L383 218.1L384 220L385 220L387 219.8L388 210.8L389 220L391 220L392 220L393 220L395 220L396 220L398 220L399 220L400 220L402 220L403 220L404 220L406 220L407 220L408 220L410 220L411 220L412 220L414 220L415 220L416 220L418 220L419 220L420 220L422 220L423 220L424 220L426 220L427 220L428 220L430 220L431 220L433 152.3L434 112.4L435 207.7L437 220L438 219.4L439 220L441 220L442 220L443 220L445 220L446 220L447 220L449 220L450 220L451 220L453 220L454 220L455 220L457 211.7L458 220L459 220L461 220L462 220L464 220L465 220L466 220L468 220L469 220L470 220L472 220L473 220L474 220L476 220L477 220L478 220L480 220L481 220L482 220L484 220L485 220L486 220L488 220L489 220L490 195.1L492 110.2L493 197.5L494 217.3L496 213.3L497 211L499 214L500 219.2L501 218.9L503 220L504 220L505 217.5L507 220L508 220L509 220L511 220L512 220L513 220L515 220L516 220L517 220L519 220L520 220L521 220L523 220L524 220L525 220L527 220L528 220L530 220L531 220L532 220L534 220L535 220L536 220L538 220L539 220L540 220L542 220L543 220L544 220L546 220L547 220L548 180.2L550 92.3L551 196.5L552 220L554 218.4L555 218.7L556 220L558 220L559 220L560 220L562 220L563 220L565 220L566 220L567 220L569 220L570 220L571 220L573 210.2L574 220L575 220L577 220L578 220L579 220L581 220L582 220L583 220L585 220L586 220L587 220L589 220L590 220L591 220L593 220L594 220L595 220L597 220L598 220L600 220L601 220L602 220L604 220L605 220L606 220L608 220L609 218.2L610 216.2L612 220L613 220L614 218.7L616 218.2L617 218.9L618 220L620 220L621 218.2L622 220L624 220L625 220L626 220L628 220L629 219L631 219.5L632 220L633 220L635 220L636 220L637 217.3L639 220L640 220L641 220L643 220L644 216L645 217.8L647 220L648 218.6L649 219.2L651 220L652 219.9L653 219.9L655 220L656 220L657 218.5L659 220L660 220L661 219.6L663 220L664 220L666 219.9L667 220L668 220L670 220L671 220L672 220L674 220L675 220L676 220L678 220L679 220L680 220L682 220L683 220L684 220L686 220L687 220L688 220L690 220L691 220L692 220L694 220L695 220L697 220L698 220L699 220L701 220L702 220L703 220L705 220L706 220L707 220L709 220L710 220L711 220L713 220L714 220L715 220L717 220L718 220L719 220L721 220L722 218.7L723 86.7L725 178.9L726 214.6L727 216.9L729 208.4L730 218.7L732 211.9L733 211.6L734 201.6L736 214.6" style="fill:none;stroke-linejoin:round;stroke-linecap:round;stroke:var(--s1);stroke-width:1.5"/>
+<circle cx="86.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="144.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="202.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="260.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="318.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="376.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="434.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="492.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="550.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="608.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="666.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<circle cx="724.4" cy="232" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<line x1="40" y1="244" x2="736" y2="244" style="stroke:var(--axis)"/>
+<line x1="40" y1="244" x2="40" y2="248" style="stroke:var(--axis)"/>
+<text x="40" y="261" class="" text-anchor="middle">4s</text>
+<line x1="156" y1="244" x2="156" y2="248" style="stroke:var(--axis)"/>
+<text x="156" y="261" class="" text-anchor="middle">5s</text>
+<line x1="272" y1="244" x2="272" y2="248" style="stroke:var(--axis)"/>
+<text x="272" y="261" class="" text-anchor="middle">6s</text>
+<line x1="388" y1="244" x2="388" y2="248" style="stroke:var(--axis)"/>
+<text x="388" y="261" class="" text-anchor="middle">7s</text>
+<line x1="504" y1="244" x2="504" y2="248" style="stroke:var(--axis)"/>
+<text x="504" y="261" class="" text-anchor="middle">8s</text>
+<line x1="620" y1="244" x2="620" y2="248" style="stroke:var(--axis)"/>
+<text x="620" y="261" class="" text-anchor="middle">9s</text>
+<line x1="736" y1="244" x2="736" y2="248" style="stroke:var(--axis)"/>
+<text x="736" y="261" class="" text-anchor="middle">10s</text>
+<line x1="40" y1="278" x2="62" y2="278" style="stroke:var(--s1);stroke-width:2"/>
+<text x="68" y="282" class="" text-anchor="start">onset envelope</text>
+<line x1="190" y1="272" x2="190" y2="284" style="stroke:var(--s2);stroke-width:2"/>
+<text x="198" y="282" class="" text-anchor="start">tracked beat (120.01 BPM)</text>
+<circle cx="392" cy="278" r="4" style="fill:none;stroke:var(--ink2);stroke-width:1.5"/>
+<text x="402" y="282" class="" text-anchor="start">true beat (some with no hit)</text>
+</svg>
