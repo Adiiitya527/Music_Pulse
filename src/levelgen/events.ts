@@ -1,3 +1,4 @@
+import type { InstrumentLayers } from '../analysis/instruments.ts'
 import type { Section } from '../analysis/sections.ts'
 
 /**
@@ -10,6 +11,10 @@ export interface GenInput {
   beats: Float32Array
   bands: { name: string; times: Float32Array; strengths: Float32Array }[]
   sections: Section[]
+  /** Bass/guitar/vocal layers (absent for inputs built by hand, e.g. in tests). */
+  instruments?: InstrumentLayers
+  /** Seconds per analysis frame, for the per-frame instrument data. */
+  frameDuration?: number
 }
 
 export type HitKind = 'kick' | 'snare'
@@ -107,8 +112,9 @@ export function genInputFrom(r: {
   duration: number
   bpm: number
   beats: Float32Array
-  onsets: { bands: { name: string; times: Float32Array; strengths: Float32Array }[] }
+  onsets: { frameDuration: number; bands: { name: string; times: Float32Array; strengths: Float32Array }[] }
   sections: { sections: Section[] }
+  instruments?: InstrumentLayers
 }): GenInput {
   return {
     duration: r.duration,
@@ -116,5 +122,7 @@ export function genInputFrom(r: {
     beats: r.beats,
     bands: r.onsets.bands.map((b) => ({ name: b.name, times: b.times, strengths: b.strengths })),
     sections: r.sections.sections,
+    instruments: r.instruments,
+    frameDuration: r.onsets.frameDuration,
   }
 }

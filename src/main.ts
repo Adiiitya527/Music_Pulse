@@ -478,10 +478,15 @@ function showLevel(g: GeneratedLevel | null): void {
   const minWin = Math.min(...g.verify.jumps.map((j) => j.windowSteps))
   const pats: Record<string, number> = {}
   for (const j of g.jumps) pats[j.pattern] = (pats[j.pattern] ?? 0) + 1
+  const cueCount: Record<string, number> = {}
+  for (const j of g.jumps) if (j.cue) cueCount[j.cue] = (cueCount[j.cue] ?? 0) + 1
+  const NAMES: Record<string, string> = { consumed: 'platform spike', pitOrb: 'orb pit', padSpikes: 'pad' }
   $('level-stats').textContent = [
     `${g.jumps.length} jumps (${Object.entries(pats)
-      .map(([k, v]) => `${v} ${k === 'consumed' ? 'platform spike' : k}`)
+      .map(([k, v]) => `${v} ${NAMES[k] ?? k}`)
       .join(', ')})`,
+    `shaped by instruments: ${['bass', 'guitar', 'vocals'].map((c) => `${cueCount[c] ?? 0} ${c}`).join(', ')}`,
+    `${g.fillers.length} overhang${g.fillers.length === 1 ? '' : 's'}`,
     `${g.shipSpans.length} ship corridor${g.shipSpans.length === 1 ? '' : 's'}`,
     `${g.stats.decorations} lights`,
     `narrowest window ${((minWin / STEP_RATE) * 1000).toFixed(0)} ms`,

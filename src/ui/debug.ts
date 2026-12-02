@@ -36,6 +36,9 @@ export const LEVEL_COLORS: Record<string, string> = {
   consumed: '#7affc4',
   gate: '#4cc2ff',
   gateWide: '#7ae8ff',
+  pit: '#c38bff',
+  pitOrb: '#f5d33d',
+  padSpikes: '#ffb347',
 }
 
 /** One colour per section label (A, B, C …), cycling. */

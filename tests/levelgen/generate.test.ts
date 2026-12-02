@@ -162,8 +162,8 @@ describe('ship corridors', () => {
     }
   })
 
-  it('the gap follows the drums: low on kicks, high on snares', () => {
-    const g = generateLevel(songInput(138), { ...DEFAULT_GEN, seed: 1, shipChance: 1 })
+  it('without instrument cues, the gap follows the drums: low on kicks, high on snares', () => {
+    const g = generateLevel(songInput(138), { ...DEFAULT_GEN, seed: 1, shipChance: 1, instrumentFeatures: false })
     const gates = g.jumps.filter((j) => j.pattern === 'gate')
     expect(gates.length).toBeGreaterThan(5)
     for (const j of gates) expect(j.gapCenter).toBe(j.hit.kind === 'kick' ? 2 : 4.5)

@@ -2,7 +2,8 @@ import { airReach, JUMP_DISTANCE, SHIP_CEILING, SPEED, STEP_RATE } from '../game
 import { makeLevel, type Level, type Obstacle } from '../game/level.ts'
 import { simulate, type InputEvent } from '../game/physics.ts'
 import { extractHits, type GenInput, type Hit } from './events.ts'
-import { buildGate, buildPattern, DOWNGRADE, GATE_GAP, type PatternKind } from './patterns.ts'
+import { accentInFlight, bassRestAt, bassRiseAt, guitarBusy, jumpPosition, makeCues, phraseStartNear, vocalGapCenter } from './cues.ts'
+import { buildGate, buildPattern, DOWNGRADE, GATE_GAP, type PatternExtra, type PatternKind } from './patterns.ts'
 import { Rng } from './rng.ts'
 import { DEFAULT_VERIFY, verifyLevel, type VerifyParams, type VerifyResult } from './verify.ts'
 
@@ -23,6 +24,17 @@ import { DEFAULT_VERIFY, verifyLevel, type VerifyParams, type VerifyResult } fro
  *     floor and ceiling with a 3-block gap, low on kicks and high on snares, so you fly up and
  *     down with the drums. Cube jumps right around the portals are dropped to keep the
  *     transitions clean.
+ *  3c. Instruments (phase 3; cues.ts says when each layer can be trusted). Drums stay the backbone:
+ *     every jump is still a kick or snare. The other instruments decide what that jump looks like,
+ *     and add things between jumps:
+ *       bass rests at a jump              → a pit ("the floor drops out with the bass")
+ *       bass steps up ≥ 3 semitones       → a raised platform lasting as long as that bass note
+ *       guitar accent mid-flight          → a pit too wide to jump, with an orb where you are on
+ *                                           the accent: you tap on the guitar hit
+ *       vocal phrase starts at a jump     → a jump pad launching you over spikes as the singer comes in
+ *       busy guitar over a long gap       → an overhang to stay under (hanging spikes in choruses)
+ *       vocal melody in a ship corridor   → gate gaps follow the sung pitch
+ *     plus a variety rule: never the same pattern three times in a row.
  *  4. Decorations: hits that didn't become jumps are drawn as ground lights (no collision).
  *  5. Verify and repair, segment by segment (see below), then verify the whole level once more.
  *     Repairs, in order: downgrade the pattern at fault (double → spike, platform → spike),
@@ -77,6 +89,14 @@ export interface GenParams {
   shipMaxSec: number
   /** At most this many ship corridors per song: keeps ship mode special, and bounds verification time. */
   shipMaxCount: number
+  /** Use the bass/guitar/vocal layers (phase 3). Off = drums only, as before. */
+  instrumentFeatures: boolean
+  /**
+   * Minimum time between orb pits. Orbs are a highlight, and each one is the verifier's most
+   * expensive pattern (~65 ms: every takeoff that reaches the orb branches again at every step it
+   * touches it), so this also bounds generation time on long, guitar-heavy songs.
+   */
+  orbMinGapSec: number
 }
 
 export const DEFAULT_GEN: GenParams = {
@@ -91,6 +111,8 @@ export const DEFAULT_GEN: GenParams = {
   shipMinSec: 6,
   shipMaxSec: 12,
   shipMaxCount: 3,
+  instrumentFeatures: true,
+  orbMinGapSec: 15,
 }
 
 /** Gap centres for ship gates: low on kicks, high on snares (heights in blocks, ceiling at 7). */
@@ -103,6 +125,10 @@ export interface PlacedJump {
   pattern: PatternKind | 'consumed'
   /** Gates only: centre height of the gap. */
   gapCenter?: number
+  /** Pattern placement data from the music (platform length, orb position). */
+  extra?: PatternExtra
+  /** Which instrument shaped this jump, if not just the drums. */
+  cue?: 'bass' | 'guitar' | 'vocals'
   hit: Hit
   tier: Tier
   moved: boolean
@@ -123,7 +149,25 @@ export interface GeneratedLevel {
   tiers: Tier[]
   /** Ship corridors as [start, end] times in seconds. */
   shipSpans: [number, number][]
+  /** Overhangs / hanging-spike runs placed between jumps (from busy guitar). */
+  fillers: Filler[]
   stats: { hits: number; jumps: number; decorations: number; segments: number; ms: number }
+}
+
+/** Something placed *between* jumps rather than at one: an overhang or a run of hanging spikes. */
+export interface Filler {
+  kind: 'roof' | 'hanging'
+  /** Start and end, in blocks. */
+  x0: number
+  x1: number
+  time: number
+}
+
+function buildFiller(f: Filler): Obstacle[] {
+  if (f.kind === 'roof') return [{ kind: 'block', x: f.x0, y: 1.6, w: f.x1 - f.x0, h: 1 }]
+  const out: Obstacle[] = []
+  for (let x = f.x0; x + 1 <= f.x1; x += 1) out.push({ kind: 'spike', x, y: 1.3, w: 1, h: 1, flip: true })
+  return out
 }
 
 export function tierOf(section: { energy: number; highEnergy: boolean } | undefined): Tier {
@@ -139,6 +183,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
   const tiers = input.sections.map(tierOf)
   const hits = extractHits(input)
   const levelEnd = Math.max(0, input.duration - 1) * SPEED
+  const cues = params.instrumentFeatures ? makeCues(input.instruments, input.frameDuration ?? 0.01) : null
 
   // ── 2. Choose jump moments ──
   // Keep/skip decisions are drawn in time order so the RNG sequence doesn't depend on sorting.
@@ -188,7 +233,10 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
         if (j.time > te - 0.6 && j.time < te + 1) return false // around the exit portal and the landing
         if (j.time >= ts + 1 && j.time <= te - 0.6) {
           j.pattern = 'gate'
-          j.gapCenter = GATE_CENTER[j.hit.kind]
+          // Follow the vocal melody where someone is singing, else low on kicks, high on snares.
+          const sung = cues ? vocalGapCenter(cues, j.time) : null
+          j.gapCenter = sung ?? GATE_CENTER[j.hit.kind]
+          if (sung !== null) j.cue = 'vocals'
         }
       }
       return true
@@ -197,16 +245,73 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
   const isGate = (j: PlacedJump | undefined) => j?.pattern === 'gate' || j?.pattern === 'gateWide'
   const portalXs = shipSpans.map(([ts]) => ts * SPEED)
 
-  // ── 3. Cube patterns ──
+  // ── 3. Cube patterns (drums pick the moment; instruments, when trusted, pick the shape) ──
+  const recent: string[] = []
+  let lastOrbTime = -Infinity
   for (let i = 0; i < jumps.length; i++) {
     const j = jumps[i]!
     if (j.pattern === 'consumed' || isGate(j)) continue
-    let kind = rng.weighted(TIERS[j.tier].patterns as Record<PatternKind, number>)
+    const prev = jumps[i - 1]
     const next = jumps[i + 1]
+    const gapBefore = prev ? j.time - prev.time : Infinity
+    const gapAfter = next ? next.time - j.time : Infinity
+    let kind: PatternKind | null = null
+    if (cues && j.tier !== 'quiet') {
+      // One draw per rule, always in the same order, so the RNG sequence is deterministic.
+      const rPad = rng.next()
+      const rOrb = rng.next()
+      const rRise = rng.next()
+      const rPit = rng.next()
+      const accent = accentInFlight(cues, j.time)
+      const rise = bassRiseAt(cues, j.time)
+      if (phraseStartNear(cues, j.time) && gapAfter >= 0.8 && gapBefore >= 0.6 && rPad < (cues.vocalsMono ? 0.35 : 0.7)) {
+        kind = 'padSpikes'
+        j.cue = 'vocals'
+      } else if (accent !== null && gapAfter >= 1.0 && gapBefore >= 0.5 && j.time - lastOrbTime >= params.orbMinGapSec && rOrb < 0.6) {
+        const pos = jumpPosition(accent - j.time, SPEED)
+        kind = 'pitOrb'
+        lastOrbTime = j.time
+        j.extra = { orbDx: pos.dx, orbY: pos.y }
+        j.cue = 'guitar'
+      } else if (rise && rRise < 0.6) {
+        kind = 'step'
+        j.extra = { stepLen: Math.max(3, (rise.end - j.time) * SPEED - 2) }
+        j.cue = 'bass'
+      } else if (bassRestAt(cues, j.time) && rPit < 0.6) {
+        kind = 'pit'
+        j.cue = 'bass'
+      }
+    }
+    if (!kind) {
+      kind = rng.weighted(TIERS[j.tier].patterns as Record<PatternKind, number>)
+      // Variety: never the same pattern three times in a row.
+      if (recent.length >= 2 && recent.every((p) => p === kind)) kind = kind === 'spike' ? 'double' : 'spike'
+    }
     const closeNext = next !== undefined && !isGate(next) && (next.time - j.time) * SPEED < 12
     if (kind === 'stepSpike' && !closeNext) kind = 'step'
     j.pattern = kind
     if (kind === 'stepSpike') next!.pattern = 'consumed'
+    recent.push(kind)
+    if (recent.length > 2) recent.shift()
+  }
+
+  // ── 3d. Fillers between jumps: busy guitar over a long gap → stay under a roof ──
+  const fillers: Filler[] = []
+  if (cues) {
+    for (let i = 0; i + 1 < jumps.length; i++) {
+      const a = jumps[i]!
+      const b = jumps[i + 1]!
+      if (isGate(a) || isGate(b) || a.tier === 'quiet') continue
+      if (!['spike', 'double', 'pit'].includes(a.pattern)) continue // not after platforms, pads or orbs
+      if (b.time - a.time < 1.3) continue
+      const r = rng.next()
+      if (!guitarBusy(cues, a.time, b.time) || r >= 0.5) continue
+      const x0 = a.time * SPEED + 6.5 // after the jump over a's obstacle has landed
+      const x1 = b.time * SPEED - 0.5 // before b's takeoff rises into it
+      if (x1 - x0 < 3) continue
+      if (portalXs.some((p) => p > x0 - 3 && p < x1 + 3)) continue
+      fillers.push({ kind: a.tier === 'high' ? 'hanging' : 'roof', x0, x1, time: x0 / SPEED })
+    }
   }
 
   // ── 4. Decorations: chosen-but-not-jump hits light up the ground under the cube's centre. ──
@@ -232,8 +337,9 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
       // A platform must end before the next ship portal (a block kills a ship).
       const nextPortal = portalXs.find((p) => p > x) ?? Infinity
       const nextX = Math.min(jumps[i + 1] ? jumps[i + 1]!.time * SPEED : Infinity, nextPortal - 3)
-      obs.push(...buildPattern(j.pattern, x, nextX))
+      obs.push(...buildPattern(j.pattern, x, nextX, j.extra))
     }
+    for (const f of fillers) obs.push(...buildFiller(f))
     return obs
   }
 
@@ -244,6 +350,13 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
   let verify: VerifyResult
   /** Repairs at culpritX. If no jump is left to change there, a ship corridor is the problem: drop it. */
   const fix = (culpritX: number, reason: string) => {
+    // A filler (roof / hanging spikes) at the problem spot goes first: it's the extra layer.
+    const fi = fillers.findIndex((f) => culpritX > f.x0 - 3 && culpritX < f.x1 + 6)
+    if (fi >= 0) {
+      const [f] = fillers.splice(fi, 1)
+      changes.push({ time: f!.time, action: 'remove', detail: f!.kind === 'roof' ? 'overhang removed' : 'hanging spikes removed', reason })
+      return
+    }
     if (repair(jumps, culpritX, reason, beat, changes)) return
     const k = shipSpans.findIndex(([, te]) => te * SPEED + 8 > culpritX - 1)
     const idx = k >= 0 ? k : shipSpans.length - 1
@@ -284,6 +397,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
     verify,
     tiers,
     shipSpans,
+    fillers,
     stats: {
       hits: hits.length,
       jumps: jumps.length,
