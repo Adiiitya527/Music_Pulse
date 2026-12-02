@@ -118,8 +118,8 @@ describe('instrument cues shape the level (hand-built layers)', () => {
       const g = generateLevel(withLayers({ accents }), { ...DEFAULT_GEN, seed, orbMinGapSec: 0 })
       expectSound(g, `seed ${seed}`)
       const pos = jumpPosition(0.25, SPEED)
-      for (const j of g.jumps.filter((j) => j.pattern === 'pitOrb')) {
-        expect(j.cue).toBe('guitar')
+      for (const j of g.jumps.filter((j) => j.cue === 'guitar')) {
+        expect(j.pattern).toBe('pitOrb')
         const orb = g.level.obstacles.find((o) => o.kind === 'orb' && Math.abs(o.x - (j.time * SPEED + pos.dx)) < 1e-6)
         expect(orb, `orb for the jump at ${j.time}`).toBeDefined()
         expect(orb!.y).toBeCloseTo(pos.y, 9)
@@ -255,7 +255,6 @@ describe('instrument cues from a real analysis (synthetic stereo rock song)', ()
       const m = generateLevel(mono, { ...DEFAULT_GEN, seed })
       expectSound(m, `mono seed ${seed}`)
       expect(m.jumps.some((j) => j.cue === 'guitar')).toBe(false)
-      expect(m.level.obstacles.some((o) => o.kind === 'orb')).toBe(false)
     }
     expect([...used].sort()).toEqual(['bass', 'guitar', 'vocals'])
   }, 120000)

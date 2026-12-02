@@ -62,6 +62,22 @@ describe('generated levels are proven beatable', () => {
       }
     }
   })
+
+  it('every level uses the new obstacles, even with quiet verses and ship choruses', () => {
+    // Regression: verses were 'quiet' (spikes only) and choruses flew as a ship, so real songs
+    // showed almost none of the new obstacles. Now pits and pads appear in every level.
+    for (const bpm of [100, 138, 170]) {
+      for (let seed = 1; seed <= 5; seed++) {
+        const g = generateLevel(songInput(bpm), { ...DEFAULT_GEN, seed })
+        const cube = g.jumps.filter((j) => !['gate', 'gateWide', 'consumed'].includes(j.pattern))
+        const fresh = cube.filter((j) => ['pit', 'pitOrb', 'padSpikes'].includes(j.pattern))
+        const label = `${bpm} BPM seed ${seed}`
+        expect(fresh.length / cube.length, label).toBeGreaterThanOrEqual(0.12)
+        expect(cube.some((j) => j.pattern === 'padSpikes'), label).toBe(true)
+        expect(cube.some((j) => j.pattern === 'pit'), label).toBe(true)
+      }
+    }
+  })
 })
 
 describe('generated levels follow the music', () => {

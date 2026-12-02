@@ -63,8 +63,11 @@ interface TierRules {
 const TIERS: Record<Tier, TierRules> = {
   // Drum-only picks (when no instrument cue applies). Pads and orb pits need room after them;
   // the pattern loop checks that and falls back to a spike when there is none.
-  quiet: { gapBeats: 2, onBeatOnly: true, keep: 0.75, patterns: { spike: 0.85, pit: 0.15 } },
-  normal: { gapBeats: 1, onBeatOnly: true, keep: 0.9, patterns: { spike: 0.48, double: 0.17, step: 0.13, pit: 0.12, padSpikes: 0.1 } },
+  // Quiet sections stay easy, but not plain: pads launch you by themselves and a pit is no
+  // harder than a spike. (Verses are often quiet, and choruses often fly as a ship, so without
+  // these most songs showed hardly any of the new obstacles.)
+  quiet: { gapBeats: 2, onBeatOnly: true, keep: 0.75, patterns: { spike: 0.6, pit: 0.2, padSpikes: 0.2 } },
+  normal: { gapBeats: 1, onBeatOnly: true, keep: 0.9, patterns: { spike: 0.4, double: 0.15, step: 0.12, pit: 0.13, padSpikes: 0.12, pitOrb: 0.08 } },
   high: {
     gapBeats: 0.5,
     onBeatOnly: false,
@@ -100,7 +103,7 @@ export interface GenParams {
   instrumentFeatures: boolean
   /**
    * Minimum time between orb pits. Orbs are a highlight, and each one is the verifier's most
-   * expensive pattern (~65 ms: every takeoff that reaches the orb branches again at every step it
+   * expensive pattern (~70–110 ms, 20× a pit: every takeoff that reaches the orb branches again at every step it
    * touches it), so this also bounds generation time on long, guitar-heavy songs.
    */
   orbMinGapSec: number
@@ -119,7 +122,7 @@ export const DEFAULT_GEN: GenParams = {
   shipMaxSec: 12,
   shipMaxCount: 3,
   instrumentFeatures: true,
-  orbMinGapSec: 15,
+  orbMinGapSec: 25,
 }
 
 /** Gap centres for ship gates: low on kicks, high on snares (heights in blocks, ceiling at 7). */
@@ -258,7 +261,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
   /**
    * Pads and orb pits keep the cube in the air longer than a jump, so the next jump has to wait.
    * Rather than requiring an empty stretch after the drum hit (rock rarely leaves one: a jump
-   * every 0.5–1 s), the pattern may take over up to 2 following drum hits: they become lights,
+   * every 0.25–1 s), the pattern may take over up to 3 following drum hits: they become lights,
    * and the pad's lift or the orb tap is the rhythmic action there instead. Never over a gate or
    * near a ship portal. Returns how many jumps to take over, or −1 if there's no room.
    */
@@ -272,13 +275,15 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
       k++
     }
     const n = k - i - 1
-    return n <= 2 ? n : -1
+    return n <= 3 ? n : -1
   }
   /** Where to put the orb for a drum-picked orb pit: on the next drum hit in reach, else mid-arc. */
   const orbTimeFor = (t: number): number => hits.find((h) => h.time - t >= 0.18 && h.time - t <= 0.35)?.time ?? t + 0.25
   const PAD_ROOM = 0.8
   const ORB_ROOM = 1.0
-  const MIN_BEFORE = 0.45
+  // The previous jump lands 0.446 s after its takeoff; landing on the pad itself is fine (it
+  // launches), so 0.35 s is enough. The verifier checks every case.
+  const MIN_BEFORE = 0.35
   for (let i = 0; i < jumps.length; i++) {
     const j = jumps[i]!
     if (j.pattern === 'consumed' || isGate(j)) continue
@@ -290,7 +295,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
     const flatGround = !(prev && ['step', 'stepSpike', 'consumed'].includes(prev.pattern) && gapBefore < 1.2)
     let kind: PatternKind | null = null
     let takeOver = 0
-    if (cues && j.tier !== 'quiet') {
+    if (cues) {
       // One draw per rule, always in the same order, so the RNG sequence is deterministic.
       const rPad = rng.next()
       const rOrb = rng.next()
@@ -304,7 +309,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
         kind = 'padSpikes'
         takeOver = padRoom
         j.cue = 'vocals'
-      } else if (accent !== null && flatGround && orbRoom >= 0 && gapBefore >= MIN_BEFORE && j.time - lastOrbTime >= params.orbMinGapSec && rOrb < 0.6) {
+      } else if (accent !== null && j.tier !== 'quiet' && flatGround && orbRoom >= 0 && gapBefore >= MIN_BEFORE && j.time - lastOrbTime >= params.orbMinGapSec && rOrb < 0.6) {
         const pos = jumpPosition(accent - j.time, SPEED)
         kind = 'pitOrb'
         takeOver = orbRoom
@@ -321,21 +326,23 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
       }
     }
     if (!kind) {
-      kind = rng.weighted(TIERS[j.tier].patterns as Record<PatternKind, number>)
+      // Only offer pads and orb pits where they fit, so they keep their share of the picks
+      // (replacing an unfit pick with a spike made them vanish from fast songs).
+      const weights = { ...TIERS[j.tier].patterns }
+      const padRoom = roomAfter(i, PAD_ROOM)
+      const orbRoom = roomAfter(i, ORB_ROOM)
+      const airOk = gapBefore >= MIN_BEFORE && flatGround
+      if (!(airOk && padRoom >= 0)) delete weights.padSpikes
+      if (!(airOk && orbRoom >= 0 && j.time - lastOrbTime >= params.orbMinGapSec)) delete weights.pitOrb
+      kind = rng.weighted(weights as Record<PatternKind, number>)
       // Variety: never the same pattern three times in a row.
       if (recent.length >= 2 && recent.every((p) => p === kind)) kind = kind === 'spike' ? 'double' : 'spike'
-      if (kind === 'padSpikes' || kind === 'pitOrb') {
-        const room = roomAfter(i, kind === 'pitOrb' ? ORB_ROOM : PAD_ROOM)
-        const orbOk = kind !== 'pitOrb' || j.time - lastOrbTime >= params.orbMinGapSec
-        if (room < 0 || gapBefore < MIN_BEFORE || !orbOk || !flatGround) kind = 'spike'
-        else {
-          takeOver = room
-          if (kind === 'pitOrb') {
-            const pos = jumpPosition(orbTimeFor(j.time) - j.time, SPEED)
-            j.extra = { orbDx: pos.dx, orbY: pos.y }
-            lastOrbTime = j.time
-          }
-        }
+      if (kind === 'padSpikes') takeOver = padRoom
+      if (kind === 'pitOrb') {
+        takeOver = orbRoom
+        const pos = jumpPosition(orbTimeFor(j.time) - j.time, SPEED)
+        j.extra = { orbDx: pos.dx, orbY: pos.y }
+        lastOrbTime = j.time
       }
     }
     // The drum hits a pad or orb pit takes over leave the jump list (they become lights).
@@ -355,7 +362,7 @@ export function generateLevel(input: GenInput, params: GenParams = DEFAULT_GEN):
   for (let i = 0; i + 1 < jumps.length; i++) {
     const a = jumps[i]!
     const b = jumps[i + 1]!
-    if (isGate(a) || isGate(b) || a.tier === 'quiet') continue
+    if (isGate(a) || isGate(b)) continue
     if (!['spike', 'double', 'pit'].includes(a.pattern)) continue // not after platforms, pads or orbs
     if (b.time - a.time < 1.3) continue
     const r = rng.next()
