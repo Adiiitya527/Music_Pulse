@@ -163,8 +163,8 @@ export interface SimResult {
  * Runs a whole attempt headless: no audio, no frames, just steps. Inputs must be sorted by step;
  * an event at step s takes effect from step s on (the same rule the live loop uses).
  */
-export function simulate(level: Level, inputs: InputEvent[], maxSteps = Infinity): SimResult {
-  let s = initialState()
+export function simulate(level: Level, inputs: InputEvent[], maxSteps = Infinity, start: PlayerState = initialState()): SimResult {
+  let s = start
   let held = false
   let next = 0
   while (!s.dead && !s.finished && s.step < maxSteps) {

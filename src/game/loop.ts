@@ -25,8 +25,8 @@ import { initialState, type PlayerState } from './player.ts'
  */
 export class GameLoop {
   readonly level: Level
-  state: PlayerState = initialState()
-  prev: PlayerState = initialState()
+  state: PlayerState
+  prev: PlayerState
   /** Applied inputs with the step they took effect at: a replay of this attempt. */
   readonly recorded: InputEvent[] = []
   private pending: InputEvent[] = []
@@ -35,8 +35,11 @@ export class GameLoop {
   /** Safety valve: never run more than this many steps in one call (10 s of game time). */
   static readonly MAX_STEPS_PER_ADVANCE = 10 * STEP_RATE
 
-  constructor(level: Level) {
+  /** `start`: the state to begin from (the level start, or a checkpoint's respawn state). */
+  constructor(level: Level, start: PlayerState = initialState()) {
     this.level = level
+    this.state = start
+    this.prev = start
   }
 
   get done(): boolean {
