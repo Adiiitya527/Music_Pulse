@@ -1,3 +1,4 @@
+import { SHIP_CEILING } from '../game/constants.ts'
 import type { Obstacle } from '../game/level.ts'
 
 /**
@@ -8,7 +9,7 @@ import type { Obstacle } from '../game/level.ts'
  * Measured windows (verifier vs brute force, from flat ground): spike 250 ms, double spike
  * 150 ms, step-up 333 ms. A triple spike is only 50 ms and is deliberately not a pattern.
  */
-export type PatternKind = 'spike' | 'double' | 'step' | 'stepSpike'
+export type PatternKind = 'spike' | 'double' | 'step' | 'stepSpike' | 'gate' | 'gateWide'
 
 /** Difficulty order for downgrades during repair: harder → easier. */
 export const DOWNGRADE: Record<PatternKind, PatternKind | null> = {
@@ -16,6 +17,24 @@ export const DOWNGRADE: Record<PatternKind, PatternKind | null> = {
   stepSpike: 'step',
   step: 'spike',
   spike: null,
+  gate: 'gateWide',
+  gateWide: null,
+}
+
+/** Ship gates: the gap the ship flies through, in blocks (the ship is 1 tall). */
+export const GATE_GAP: Record<'gate' | 'gateWide', number> = { gate: 3, gateWide: 4 }
+
+/**
+ * A ship gate at x + 2: a pillar from the floor and one from the ceiling, leaving a gap of
+ * `gap` blocks centred on `center`. Pillars thinner than half a block are left out.
+ */
+export function buildGate(x: number, center: number, gap: number): Obstacle[] {
+  const lo = Math.max(0, center - gap / 2)
+  const hi = Math.min(SHIP_CEILING, center + gap / 2)
+  const out: Obstacle[] = []
+  if (lo >= 0.5) out.push({ kind: 'block', x: x + 2, y: 0, w: 1, h: lo })
+  if (SHIP_CEILING - hi >= 0.5) out.push({ kind: 'block', x: x + 2, y: hi, w: 1, h: SHIP_CEILING - hi })
+  return out
 }
 
 const spike = (x: number): Obstacle => ({ kind: 'spike', x, y: 0, w: 1, h: 1 })
@@ -38,6 +57,9 @@ export function buildPattern(kind: PatternKind, x: number, nextX: number): Obsta
       const end = nextX - x < 12 ? nextX + 1.5 : x + 6
       return [block(x + 2, Math.max(3, end - (x + 2)))]
     }
+    case 'gate':
+    case 'gateWide':
+      throw new Error('gates are built with buildGate (they need a gap centre)')
     case 'stepSpike': {
       // Platform with a spike sitting on it: land on the platform, then jump the spike (on the
       // next hit) from its top. The platform runs past the spike so it doesn't float.

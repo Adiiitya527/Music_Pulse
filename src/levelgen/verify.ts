@@ -1,4 +1,4 @@
-import { DX, JUMP_DISTANCE, PLAYER_SIZE, STEP_RATE } from '../game/constants.ts'
+import { DX, JUMP_DISTANCE, PLAYER_SIZE, SHIP_MAX_VY, STEP_RATE } from '../game/constants.ts'
 import { firstObstacleFrom, type Level } from '../game/level.ts'
 import { step, type InputEvent } from '../game/physics.ts'
 import { initialState, type PlayerState } from '../game/player.ts'
@@ -27,7 +27,32 @@ import { initialState, type PlayerState } from '../game/player.ts'
  * The solution takes off in the middle of each window, which is the most forgiving timing and
  * also what autoplay uses. Fairness is judged along that solution path: every required jump on
  * it must have a window of at least `minWindowSteps`.
+ *
+ * ── Ship mode: a coarse state grid ────────────────────────────────────────────────────────
+ * A ship decides every step (hold or release) and its height and speed are continuous, so an
+ * exhaustive search would explode. Instead:
+ *   - decisions every SHIP_DECISION_STEPS (12 steps = 50 ms: a corridor must be flyable with
+ *     inputs that change at most 20 times a second), each edge simulated exactly with physics.step()
+ *   - a coarse grid (height in quarter blocks × 9 velocity buckets) bounds how many ship states
+ *     are kept per step: exactly equal states merge (heights and speeds are dyadic, so equality
+ *     is exact and equal states really do behave identically); otherwise up to SHIP_CELL_CAP
+ *     distinct states per cell are kept, and later arrivals in a full cell are *pruned*.
+ *     (Tuned on hard hand-made corridors: a coarser grid, or one state per cell, lost real
+ *     paths and made the generator thrash on repairs; this setting finds them all.)
+ * Pruning, not merging-into-a-representative, is what keeps this sound. (A first version pointed
+ * the edge at the cell's existing state, which is a *different* state: the search then carried
+ * on from somewhere the player wasn't, and a replay of the "solution" crashed. The replay check
+ * caught it.) Now every edge in the graph is real physics from a real state, so every path is a
+ * real trajectory and "beatable" is a proof. Pruning can only lose paths: rarely a level that
+ * needs finer control than the grid is called unbeatable, which only makes levels easier. Requiring control at 50 ms granularity
+ * is also the ship's fairness rule, alongside the generator's minimum gap heights.
  */
+
+/** Ship decisions are made every this many steps (50 ms). */
+export const SHIP_DECISION_STEPS = 12
+/** Ship grid: height cells per block, and velocity buckets per side (so 2·n + 1 in total). */
+const SHIP_GRID_Y = 4
+const SHIP_GRID_VY = 4
 export interface VerifyParams {
   /** Minimum timing window per required jump, in steps (60 ms at 240 Hz = 15 steps). */
   minWindowSteps: number
@@ -62,11 +87,22 @@ export interface VerifyResult {
 const FINISH = -2
 const DEAD = -1
 const NOT_TRIED = -3
+/** A ship edge whose result fell into a full grid cell: not explored (never alive). */
+const PRUNED = -4
+/** Distinct ship states kept per grid cell. */
+const SHIP_CELL_CAP = 2
 
+/**
+ * Cube nodes are grounded cubes: `walk` = don't jump, `jump` = jump now.
+ * Ship nodes: `walk` = release for SHIP_DECISION_STEPS, `jump` = hold for SHIP_DECISION_STEPS.
+ * `holdExit`: if the hold edge left the ship through a cube portal mid-way, the step at which
+ * the button must be released (the cube then settles with it up), else −1.
+ */
 interface Node {
   state: PlayerState
   walk: number
   jump: number
+  holdExit: number
 }
 
 /** Farthest ahead (in blocks) an obstacle can be and still matter to a jump taken now. */
@@ -82,24 +118,62 @@ export function verifyLevel(level: Level, params: VerifyParams = DEFAULT_VERIFY,
   const nodes: Node[] = []
   const buckets = new Map<number, number[]>() // step → node ids (grounded states at that step)
 
+  // Ship grid cells, one small table per step. States only move forward in time, so a step's
+  // table is dropped once that step has been processed: memory stays flat over a long song.
+  const shipCells = new Map<number, Map<number, number[]>>()
   const addNode = (state: PlayerState): number => {
     let ids = buckets.get(state.step)
     if (!ids) buckets.set(state.step, (ids = []))
-    for (const id of ids) if (nodes[id]!.state.y === state.y) return id
-    nodes.push({ state, walk: NOT_TRIED, jump: NOT_TRIED })
+    if (state.mode === 'ship') {
+      // Numeric key (step, height cell, velocity bucket): building strings here cost more than the physics.
+      const yCell = Math.floor(state.y * SHIP_GRID_Y)
+      const vCell = Math.round((state.vy / SHIP_MAX_VY) * SHIP_GRID_VY) + SHIP_GRID_VY
+      const key = yCell * 16 + vCell
+      let cells = shipCells.get(state.step)
+      if (!cells) shipCells.set(state.step, (cells = new Map()))
+      let cell = cells.get(key)
+      if (!cell) cells.set(key, (cell = []))
+      for (const id of cell) {
+        const n = nodes[id]!.state
+        if (n.y === state.y && n.vy === state.vy) return id // exactly the same state: merge
+      }
+      if (cell.length >= SHIP_CELL_CAP) return PRUNED
+      cell.push(nodes.length)
+    } else {
+      for (const id of ids) {
+        const n = nodes[id]!.state
+        if (n.mode === 'cube' && n.y === state.y) return id
+      }
+    }
+    nodes.push({ state, walk: NOT_TRIED, jump: NOT_TRIED, holdExit: -1 })
     ids.push(nodes.length - 1)
     return nodes.length - 1
   }
 
-  /** Runs physics from `s` (after its first step) with the button up until grounded/dead/finished. */
+  /**
+   * Runs physics from `s` with the button up until the cube is grounded, or a portal turned it
+   * into a ship (a decision point either way), or it died or finished.
+   */
   const settle = (s: PlayerState): number => {
-    while (!s.onGround && !s.dead && !s.finished) {
+    while (s.mode === 'cube' && !s.onGround && !s.dead && !s.finished) {
       s = step(s, false, level)
       stepCalls++
     }
     if (s.finished) return FINISH
     if (s.dead) return DEAD
     return addNode(s)
+  }
+
+  /** One ship decision: hold or release for SHIP_DECISION_STEPS steps (or until a cube portal). */
+  const flyShip = (s: PlayerState, held: boolean): { to: number; exit: number } => {
+    for (let k = 0; k < SHIP_DECISION_STEPS; k++) {
+      s = step(s, held, level)
+      stepCalls++
+      if (s.finished) return { to: FINISH, exit: -1 }
+      if (s.dead) return { to: DEAD, exit: -1 }
+      if (s.mode === 'cube') return { to: settle(s), exit: s.step }
+    }
+    return { to: addNode(s), exit: -1 }
   }
 
   const obstacleAhead = (x: number): boolean => {
@@ -120,9 +194,17 @@ export function verifyLevel(level: Level, params: VerifyParams = DEFAULT_VERIFY,
     const ids = buckets.get(s)
     if (!ids) continue
     lastStep = s
+    shipCells.delete(s) // nothing can arrive at step s any more
     for (const id of ids) {
       const node = nodes[id]!
       const st = node.state
+      if (st.mode === 'ship') {
+        node.walk = flyShip(st, false).to
+        const hold = flyShip(st, true)
+        node.jump = hold.to
+        node.holdExit = hold.exit
+        continue
+      }
       const w = step(st, false, level)
       stepCalls++
       node.walk = settle(w)
@@ -167,10 +249,36 @@ export function verifyLevel(level: Level, params: VerifyParams = DEFAULT_VERIFY,
   const jumps: JumpWindow[] = []
   const solution: InputEvent[] = []
   let cur = root
+  let held = false
   for (let guard = 0; guard < 1_000_000; guard++) {
+    const here = nodes[cur]!
+    if (here.state.mode === 'ship') {
+      // Keep doing what we were doing while it stays alive (fewer, steadier inputs), else switch.
+      const keep: number = held ? here.jump : here.walk
+      const want: boolean = isAlive(keep) ? held : !held
+      if (want !== held) {
+        solution.push({ step: here.state.step, down: want })
+        held = want
+      }
+      const next = want ? here.jump : here.walk
+      if (want && here.holdExit >= 0) {
+        solution.push({ step: here.holdExit, down: false })
+        held = false
+      }
+      if (next === FINISH) break
+      cur = next
+      continue
+    }
+    if (held) {
+      // Arriving on a grounded cube with the button down would re-jump: release first.
+      solution.push({ step: here.state.step, down: false })
+      held = false
+    }
+
     const chain: number[] = []
     let id = cur
     let hazard = -1
+    let toShip = -1
     while (true) {
       chain.push(id)
       const n = nodes[id]!
@@ -179,7 +287,15 @@ export function verifyLevel(level: Level, params: VerifyParams = DEFAULT_VERIFY,
         hazard = chain.length - 1
         break
       }
+      if (nodes[n.walk]!.state.mode === 'ship') {
+        toShip = n.walk // walking into a ship portal: the ship takes over from there
+        break
+      }
       id = n.walk
+    }
+    if (hazard < 0 && toShip >= 0) {
+      cur = toShip
+      continue
     }
     if (hazard < 0) break // walking finishes the level from here
 

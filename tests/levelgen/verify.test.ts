@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { makeLevel, testLevel, type Obstacle } from '../../src/game/level.ts'
 import { simulate, type InputEvent } from '../../src/game/physics.ts'
+import { SHIP_CEILING } from '../../src/game/constants.ts'
+import { buildGate } from '../../src/levelgen/patterns.ts'
 import { verifyLevel } from '../../src/levelgen/verify.ts'
 import { mulberry32 } from '../helpers/signals.ts'
 
@@ -122,5 +124,48 @@ describe('verifier: soundness and completeness on random levels', () => {
       }
     }
     expect(found).toBeGreaterThan(10)
+  })
+})
+
+const portal = (x: number, mode: 'cube' | 'ship'): Obstacle => ({ kind: 'portal', x, y: 0, w: 1, h: SHIP_CEILING, mode })
+
+describe('verifier: ship corridors (coarse state grid)', () => {
+  it.each([
+    ['gates every 5 blocks, gap 3, alternating low/high', 5, 3],
+    ['gates every 3 blocks, gap 3, alternating low/high', 3, 3],
+  ])('%s: beatable, and the solution replays to the finish', (_, spacing, gap) => {
+    const obs = [portal(10, 'ship'), ...[0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => buildGate(20 + i * spacing, i % 2 ? 4.5 : 2, gap)), portal(20 + 8 * spacing + 5, 'cube')]
+    const level = makeLevel(obs, 20 + 8 * spacing + 25)
+    const v = verifyLevel(level)
+    expect(v.beatable).toBe(true)
+    expect(simulate(level, v.solution).finished).toBe(true)
+  })
+
+  it.each([
+    ['a closed wall', [{ kind: 'block', x: 25, y: 0, w: 1, h: SHIP_CEILING } as Obstacle]],
+    ['gaps switching top↔bottom every 1.5 blocks', [0, 1, 2, 3, 4, 5].flatMap((i) => buildGate(20 + i * 1.5, i % 2 ? 5.5 : 1.5, 3))],
+  ])('%s: unbeatable', (_, inner) => {
+    const level = makeLevel([portal(10, 'ship'), ...inner, portal(40, 'cube')], 60)
+    expect(verifyLevel(level).beatable).toBe(false)
+  })
+
+  it('soundness on random ship corridors: every "beatable" replays to the finish', () => {
+    const rand = mulberry32(2024)
+    let beatable = 0
+    for (let n = 0; n < 40; n++) {
+      const obs: Obstacle[] = [portal(8, 'ship')]
+      let x = 14
+      while (x < 50) {
+        obs.push(...buildGate(x, 1 + rand() * 5, 1.5 + rand() * 2))
+        x += 2 + rand() * 5
+      }
+      obs.push(portal(56, 'cube'))
+      const level = makeLevel(obs, 70)
+      const v = verifyLevel(level)
+      if (!v.beatable) continue
+      beatable++
+      expect(simulate(level, v.solution).finished, `corridor ${n}`).toBe(true)
+    }
+    expect(beatable).toBeGreaterThan(5)
   })
 })
