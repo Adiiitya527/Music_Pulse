@@ -65,3 +65,43 @@ export const SHIP_MAX_VY = 3 / 64
 
 /** In ship mode the play area is bounded: floor at y = 0, ceiling at y = SHIP_CEILING (both safe to slide on). */
 export const SHIP_CEILING = 7
+
+// ── Phase 2 obstacles ────────────────────────────────────────────────────────────────────────
+
+/**
+ * Jump pads launch the cube with the same exact construction as a jump, but longer: the launch
+ * lasts PAD_STEPS steps from flat ground, so v = g·(N+1)/2 and the apex is g(N+1)(N−1)/8 (all
+ * multiples of 1/2048, exact).
+ */
+export const PAD_STEPS = 139
+export const PAD_VELOCITY_STEP = (GRAVITY_STEP * (PAD_STEPS + 1)) / 2
+/** = 57960/16384 ≈ 3.54 blocks. */
+export const PAD_HEIGHT = (GRAVITY_STEP * (PAD_STEPS + 1) * (PAD_STEPS - 1)) / 8
+/** A pad is a thin slab on the ground (or on a block top). */
+export const PAD_THICKNESS = 0.25
+
+/** Jump orbs: a fresh press while touching one gives a mid-air jump with the normal jump velocity. */
+export const ORB_SIZE = 1
+
+/**
+ * Over a pit there's no ground. A cube is over solid ground unless its "feet" — the middle half of
+ * its bottom edge, [x + 0.25, x + 0.75] — are entirely over the pit, so a cube can step past a
+ * pit's edge by a quarter block either way (forgiving, like the spike hitboxes). Fall below
+ * this depth and you're dead.
+ */
+export const FOOT_INSET = 0.25
+export const PIT_DEATH_DEPTH = 1
+
+/**
+ * How far past an obstacle's right edge a player can still be in the air, by obstacle kind:
+ * after clearing a spike/block/pit, at most one jump; after a pad, a pad launch (≈ 5.8 blocks,
+ * rounded up); after an orb, an orb jump from high up (≈ 5.4 from a jump's apex, more from a pad
+ * launch; 7 covers both). Used where the code must be sure every surviving path has landed
+ * (verifier segments, checkpoints), so levels without pads or orbs keep their old, tighter gaps.
+ */
+export const MAX_AIR_DISTANCE = 7
+export function airReach(kind: string): number {
+  if (kind === 'orb') return MAX_AIR_DISTANCE
+  if (kind === 'pad') return 6.5
+  return JUMP_DISTANCE
+}

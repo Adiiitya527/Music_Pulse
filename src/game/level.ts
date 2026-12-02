@@ -10,8 +10,11 @@ import type { PlayerMode } from './player.ts'
 /**
  * 'deco' is visual only: drawn, but ignored by the physics.
  * 'portal' doesn't collide either; passing through it switches the player to `mode`.
+ * 'pit' is a gap in the floor over [x, x + w]: no ground there (y and h are ignored).
+ * 'pad' is a jump pad: a thin slab at y that launches a cube touching it.
+ * 'orb' is a jump orb: a fresh press while touching it gives a mid-air jump (once per orb).
  */
-export type ObstacleKind = 'spike' | 'block' | 'deco' | 'portal'
+export type ObstacleKind = 'spike' | 'block' | 'deco' | 'portal' | 'pit' | 'pad' | 'orb'
 
 export interface Obstacle {
   kind: ObstacleKind
@@ -23,6 +26,8 @@ export interface Obstacle {
   h: number
   /** Portals only: the mode the player switches to. */
   mode?: PlayerMode
+  /** Spikes only: hanging from above (points down; the hitbox is at the top of the cell). */
+  flip?: boolean
 }
 
 export interface Level {

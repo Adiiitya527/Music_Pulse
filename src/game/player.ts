@@ -24,6 +24,10 @@ export interface PlayerState {
   airSteps: number
   /** Resting orientation in quarter turns (visual only): the cube lands on a face, not a corner. */
   quarterTurns: number
+  /** Whether the button was down during the last step, so a *fresh* press can be told from a hold. */
+  held: boolean
+  /** x of the last jump orb used; an orb can only be used once (orbs further right are still fresh). */
+  lastOrbX: number
 }
 
 export function initialState(): PlayerState {
@@ -38,5 +42,7 @@ export function initialState(): PlayerState {
     mode: 'cube',
     airSteps: 0,
     quarterTurns: 0,
+    held: false,
+    lastOrbX: -1e9,
   }
 }

@@ -22,12 +22,17 @@ export function obstacleBox(o: Obstacle): Box {
   return { x0: o.x, x1: o.x + o.w, y0: o.y, y1: o.y + o.h }
 }
 
-/** The lethal part of a spike: a narrower, shorter box in the middle of its cell. */
+/**
+ * The lethal part of a spike: a narrower, shorter box in the middle of its cell, at the bottom
+ * for a normal spike and at the top for a hanging (flipped) one.
+ */
 export function spikeHitbox(o: Obstacle): Box {
+  const lo = o.flip ? 1 - SPIKE_HITBOX.y1 : SPIKE_HITBOX.y0
+  const hi = o.flip ? 1 - SPIKE_HITBOX.y0 : SPIKE_HITBOX.y1
   return {
     x0: o.x + SPIKE_HITBOX.x0 * o.w,
     x1: o.x + SPIKE_HITBOX.x1 * o.w,
-    y0: o.y + SPIKE_HITBOX.y0 * o.h,
-    y1: o.y + SPIKE_HITBOX.y1 * o.h,
+    y0: o.y + lo * o.h,
+    y1: o.y + hi * o.h,
   }
 }
