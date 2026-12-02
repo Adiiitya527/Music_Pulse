@@ -29,6 +29,8 @@ export const LEVEL_COLORS: Record<string, string> = {
   step: '#7aa2ff',
   stepSpike: '#7affc4',
   consumed: '#7affc4',
+  gate: '#4cc2ff',
+  gateWide: '#7ae8ff',
 }
 
 /** One colour per section label (A, B, C …), cycling. */

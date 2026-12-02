@@ -1,5 +1,5 @@
 import { spikeHitbox } from '../game/collision.ts'
-import { JUMP_STEPS, PLAYER_SIZE } from '../game/constants.ts'
+import { DX, JUMP_STEPS, PLAYER_SIZE, SHIP_CEILING, SHIP_MAX_VY } from '../game/constants.ts'
 import { forEachObstacleIn, type Level } from '../game/level.ts'
 import type { PlayerState } from '../game/player.ts'
 
@@ -29,6 +29,7 @@ const COLORS = {
   player: '#f5b83d',
   playerInner: '#120c1f',
   hitbox: 'rgba(255,80,80,0.8)',
+  shipLine: '#4cc2ff',
 }
 
 export interface FrameView {
@@ -45,6 +46,8 @@ export class Renderer {
   private readonly canvas: HTMLCanvasElement
   private readonly g: CanvasRenderingContext2D
   private skyGradient: CanvasGradient | null = null
+  /** Smoothed camera height (visual only): eases between cube follow and the fixed ship view. */
+  private camYSmooth = 0
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -74,7 +77,12 @@ export class Renderer {
 
     // Camera: world → screen. Follow the player up if they climb high.
     const camX = px - (PLAYER_SCREEN_X * W) / ppb
-    const camY = Math.max(0, py - 4.5)
+    // Cube: follow the player up when they climb high. Ship: hold the whole corridor (floor to
+    // ceiling) in view. Eased per frame so a portal doesn't make the camera jump.
+    const camTarget = v.state.mode === 'ship' ? 0 : Math.max(0, py - 4.5)
+    this.camYSmooth += (camTarget - this.camYSmooth) * 0.12
+    if (Math.abs(camTarget - this.camYSmooth) < 0.001) this.camYSmooth = camTarget
+    const camY = this.camYSmooth
     const groundScreenY = H - GROUND_FROM_BOTTOM_BLOCKS * ppb
     const sx = (x: number) => (x - camX) * ppb
     const sy = (y: number) => groundScreenY - (y - camY) * ppb
@@ -111,6 +119,18 @@ export class Renderer {
     g.fillStyle = COLORS.groundLine
     g.fillRect(0, gy - 1, W, Math.max(2, ppb * 0.04))
 
+    // Ship corridors: the ceiling band across each span.
+    for (const [x0, x1] of v.level.shipSpans ?? []) {
+      const a0 = Math.max(sx(x0), 0)
+      const a1 = Math.min(sx(x1 === Infinity ? camX + W / ppb + 1 : x1), W)
+      if (a1 <= a0) continue
+      const cy = sy(SHIP_CEILING)
+      g.fillStyle = COLORS.ground
+      g.fillRect(a0, 0, a1 - a0, Math.max(0, cy))
+      g.fillStyle = COLORS.shipLine
+      g.fillRect(a0, cy - Math.max(2, ppb * 0.04) + 1, a1 - a0, Math.max(2, ppb * 0.04))
+    }
+
     // Finish line
     if (sx(v.level.length) < W) {
       g.fillStyle = 'rgba(122,255,196,0.25)'
@@ -131,6 +151,18 @@ export class Renderer {
         const w = o.w * ppb * (1 + flare)
         const h = o.h * ppb * (1 + 1.5 * flare)
         g.fillRect(sx(o.x) - w / 2, sy(0) - h, w, h)
+        g.restore()
+        return
+      }
+      if (o.kind === 'portal') {
+        // A tall glowing gate: cyan into a ship, amber back to a cube.
+        const color = o.mode === 'ship' ? '76,194,255' : '245,184,61'
+        g.save()
+        g.globalCompositeOperation = 'lighter'
+        g.fillStyle = `rgba(${color},0.18)`
+        g.fillRect(sx(o.x) - ppb * 0.4, sy(o.y + o.h), (o.w + 0.8) * ppb, o.h * ppb)
+        g.fillStyle = `rgba(${color},0.85)`
+        g.fillRect(sx(o.x + o.w / 2) - ppb * 0.08, sy(o.y + o.h), ppb * 0.16, o.h * ppb)
         g.restore()
         return
       }
@@ -160,18 +192,34 @@ export class Renderer {
       }
     })
 
-    // Player: rotates 180° per full jump while airborne, rests on a face when grounded.
-    const air = v.state.onGround ? 0 : v.prev.airSteps + (v.state.airSteps - v.prev.airSteps) * a
-    const angle = ((v.state.onGround ? v.state.quarterTurns : v.prev.quarterTurns) * Math.PI) / 2 + (air * Math.PI) / JUMP_STEPS
     const size = PLAYER_SIZE * ppb
     g.save()
     g.translate(sx(px + PLAYER_SIZE / 2), sy(py + PLAYER_SIZE / 2))
-    g.rotate(angle)
-    g.fillStyle = v.state.dead ? '#ff6b5e' : COLORS.player
-    g.fillRect(-size / 2, -size / 2, size, size)
-    g.fillStyle = COLORS.playerInner
-    const inner = size * 0.42
-    g.fillRect(-inner / 2, -inner / 2, inner, inner)
+    if (v.state.mode === 'ship') {
+      // Ship: an arrow pointing along its flight path, tilted by its vertical speed.
+      const vy = v.prev.vy + (v.state.vy - v.prev.vy) * a
+      g.rotate(-Math.atan2(vy, DX) * Math.min(1, 0.8 / Math.atan2(SHIP_MAX_VY, DX)))
+      g.fillStyle = v.state.dead ? '#ff6b5e' : COLORS.player
+      g.beginPath()
+      g.moveTo(size * 0.55, 0)
+      g.lineTo(-size * 0.5, -size * 0.42)
+      g.lineTo(-size * 0.3, 0)
+      g.lineTo(-size * 0.5, size * 0.42)
+      g.closePath()
+      g.fill()
+      g.fillStyle = COLORS.playerInner
+      g.fillRect(-size * 0.15, -size * 0.1, size * 0.3, size * 0.2)
+    } else {
+      // Cube: rotates 180° per full jump while airborne, rests on a face when grounded.
+      const air = v.state.onGround ? 0 : v.prev.airSteps + (v.state.airSteps - v.prev.airSteps) * a
+      const angle = ((v.state.onGround ? v.state.quarterTurns : v.prev.quarterTurns) * Math.PI) / 2 + (air * Math.PI) / JUMP_STEPS
+      g.rotate(angle)
+      g.fillStyle = v.state.dead ? '#ff6b5e' : COLORS.player
+      g.fillRect(-size / 2, -size / 2, size, size)
+      g.fillStyle = COLORS.playerInner
+      const inner = size * 0.42
+      g.fillRect(-inner / 2, -inner / 2, inner, inner)
+    }
     g.restore()
     if (v.showHitboxes) {
       g.strokeStyle = COLORS.hitbox

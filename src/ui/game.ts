@@ -168,7 +168,7 @@ export class GameScreen {
     const t = player.currentTime()
 
     if (this.phase === 'playing') {
-      if (this.autoplay && level.solution) this.feedAutoplay(loop, level.solution, t)
+      if (this.autoplay) this.feedAutoplay(loop, level, t)
       loop.advanceTo(t)
       if (loop.state.dead) {
         player.pause()
@@ -201,8 +201,20 @@ export class GameScreen {
     }
   }
 
-  /** Autoplay: press exactly at each known-good jump time, so you can watch (and hear) the sync. */
-  private feedAutoplay(loop: GameLoop, solution: number[], t: number): void {
+  /**
+   * Autoplay: replays the verifier's known-good inputs (presses and releases, so ship flying works
+   * too), or for hand-made levels taps at each solution time. Lets you watch and hear the sync.
+   */
+  private feedAutoplay(loop: GameLoop, level: Level, t: number): void {
+    if (level.solutionEvents) {
+      const events = level.solutionEvents
+      while (this.autoplayNext < events.length && events[this.autoplayNext]!.step / STEP_RATE <= t) {
+        const e = events[this.autoplayNext++]!
+        loop.input((e.step + 0.5) / STEP_RATE, e.down)
+      }
+      return
+    }
+    const solution = level.solution ?? []
     while (this.autoplayNext < solution.length && solution[this.autoplayNext]! <= t) {
       const jt = solution[this.autoplayNext++]!
       loop.input(jt, true)

@@ -27,7 +27,7 @@ const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="top">
     <h1>Pulse</h1>
-    <span class="tag">Milestone 4 · level generator</span>
+    <span class="tag">Milestone 5a · ship mode</span>
   </header>
 
   <label class="dropzone" id="dropzone" tabindex="0">
@@ -250,6 +250,7 @@ function showLevel(g: GeneratedLevel | null): void {
     `${g.jumps.length} jumps (${Object.entries(pats)
       .map(([k, v]) => `${v} ${k === 'consumed' ? 'platform spike' : k}`)
       .join(', ')})`,
+    `${g.shipSpans.length} ship corridor${g.shipSpans.length === 1 ? '' : 's'}`,
     `${g.stats.decorations} lights`,
     `narrowest window ${((minWin / STEP_RATE) * 1000).toFixed(0)} ms`,
     `${g.changes.length} verifier change${g.changes.length === 1 ? '' : 's'}`,
