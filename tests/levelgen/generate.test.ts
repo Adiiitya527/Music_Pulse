@@ -71,9 +71,11 @@ describe('generated levels follow the music', () => {
     }
   })
 
-  it('choruses (high energy) get more jumps than verses', () => {
+  it('choruses (high energy) get more cube jumps than verses', () => {
+    // Cube density only: a chorus that becomes a ship corridor trades jumps for gates and drops
+    // the jumps around its portals, so it's compared with ship mode off (corridors have own tests).
     for (const bpm of [100, 138, 170]) {
-      const g = generateLevel(songInput(bpm), { ...DEFAULT_GEN, seed: 1 })
+      const g = generateLevel(songInput(bpm), { ...DEFAULT_GEN, seed: 1, shipChance: 0 })
       const per = [0, 1, 2, 3].map((p) => g.jumps.filter((j) => j.time >= p * PART && j.time < (p + 1) * PART).length)
       expect(per[1]! + per[3]!, `${bpm} BPM: ${per.join('/')}`).toBeGreaterThan(per[0]! + per[2]!)
     }

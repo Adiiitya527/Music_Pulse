@@ -38,7 +38,7 @@ export interface BeatParams {
 export const DEFAULT_BEATS: BeatParams = {
   tightness: 100,
   trimRatio: 0.5,
-  timeOffsetSec: 0.0066,
+  timeOffsetSec: 0.0015,
 }
 
 export interface BeatResult {
