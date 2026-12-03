@@ -399,19 +399,20 @@ export class GameScreen {
 
   private updateOverlay(): void {
     const auto = this.autoplay ? '<p class="tagline">Autoplay on (A to toggle) · not counted for best</p>' : ''
-    const motion = this.reduceMotion ? 'reduced motion on' : 'reduced motion off'
-    const cps = this.useCheckpoints ? 'checkpoints on' : 'checkpoints off'
+    const onOff = (on: boolean) => `<b class="${on ? 'on' : 'off'}">${on ? 'on' : 'off'}</b>`
+    const key = (k: string, what: string) => `<span class="key"><kbd>${k}</kbd>${what}</span>`
     const msg: Record<Phase, string> = {
-      ready: `<h2>Ready?</h2><p>Space / ↑ / click to start. Jump with the same keys; hold to keep jumping or to fly.</p>
-              ${this.best > 0 ? `<p>Best: ${Math.round(this.best * 100)}%</p>` : ''}
-              <p>${this.useCheckpoints ? 'Checkpoints on: a crash respawns at the last one reached. Only full runs set a best.' : 'Checkpoints off: every crash restarts the song. Runs count for best.'}</p>
-              <p class="muted">C: ${cps} · A: autoplay · H: hitboxes · M: ${motion} · Q: quality · D: analysis view · Esc: menu</p>${auto}`,
+      ready: `<p class="eyebrow">Get ready</p><h2>Ready?</h2>
+              <p class="lead"><kbd>Space</kbd> <kbd>↑</kbd> or click to start. Same keys to jump; hold to keep jumping or to fly.</p>
+              ${this.best > 0 ? `<p class="best-chip">Best ${Math.round(this.best * 100)}%</p>` : ''}
+              <p class="muted">${this.useCheckpoints ? 'Checkpoints on: a crash respawns at the last one reached. Only full runs set a best.' : 'Checkpoints off: every crash restarts the song. Runs count for best.'}</p>
+              <p class="keys">${key('C', `checkpoints ${onOff(this.useCheckpoints)}`)}${key('A', 'autoplay')}${key('H', 'hitboxes')}${key('M', `reduced motion ${onOff(this.reduceMotion)}`)}${key('Q', 'quality')}${key('D', 'analysis')}${key('Esc', 'menu')}</p>${auto}`,
       playing: auto,
-      paused: `<h2>Paused</h2><p>Press to resume.</p>`,
+      paused: `<p class="eyebrow">Paused</p><h2>Paused</h2><p class="lead">Press to resume.</p>`,
       dead: this.newBest ? `<h2 class="new-best">New best · ${Math.round(this.best * 100)}%</h2>` : '',
       finished: this.fromCheckpoint
-        ? `<h2>Level complete (from a checkpoint)</h2><p>${this.attempt} attempt${this.attempt === 1 ? '' : 's'}. Now try it in one go: press C to turn checkpoints off, then press to play.</p>`
-        : `<h2>Level complete!</h2><p>${this.attempt} attempt${this.attempt === 1 ? '' : 's'}. Press to play again.</p>`,
+        ? `<p class="eyebrow">Practice run</p><h2>Level complete (from a checkpoint)</h2><p class="lead">${this.attempt} attempt${this.attempt === 1 ? '' : 's'}. Now try it in one go: press <kbd>C</kbd> to turn checkpoints off, then press to play.</p>`
+        : `<p class="eyebrow">Cleared</p><h2 class="win">Level complete!</h2><p class="lead">${this.attempt} attempt${this.attempt === 1 ? '' : 's'}. Press to play again.</p>`,
     }
     this.overlay.innerHTML = msg[this.phase]
     this.overlay.classList.toggle('visible', msg[this.phase] !== '' && msg[this.phase] !== auto)

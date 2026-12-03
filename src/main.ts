@@ -42,23 +42,50 @@ const LAYERS = ['bass', 'guitar', 'vocals'] as const
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
+  <div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+
   <header class="top">
-    <h1>Pulse</h1>
-    <span class="tag">Milestone 5 · feel, visuals & library</span>
+    <a class="brand" href="./" aria-label="Pulse: back to the start">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+        <defs>
+          <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#c7a6ff" /><stop offset="1" stop-color="#ff7ab8" />
+          </linearGradient>
+        </defs>
+        <rect x="17" y="13" width="30" height="30" rx="5" fill="#f5b83d" />
+        <rect x="26" y="22" width="12" height="12" rx="1.5" fill="#120c1f" />
+        <polyline points="3,51 17,51 23,40 29,59 35,35 41,51 61,51" fill="none" stroke="url(#logo-g)"
+          stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="wordmark">Pulse</span>
+    </a>
+    <span class="tag">Rhythm platformer · levels built from your music</span>
+    <span class="spacer"></span>
+    <button id="to-menu" class="ghost not-menu" type="button" title="Back to the menu (Esc)">← Menu <kbd>Esc</kbd></button>
   </header>
+
+  <section class="hero menu-only">
+    <h1>Play your <span class="grad">music</span>.</h1>
+    <p>Drop in a song. Pulse listens to the drums, bass, guitar and vocals, then builds a level on the
+      beat, proven beatable before you play it.</p>
+  </section>
 
   <label class="dropzone" id="dropzone" tabindex="0">
     <input type="file" id="file-input" accept="audio/*" hidden />
-    <strong>Drop a song here</strong>
-    <span>or click to choose a file · mp3, ogg, flac, wav, m4a</span>
+    <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="dz-text">
+      <strong>Drop a song here</strong>
+      <span>or click to choose a file · mp3, ogg, flac, wav, m4a</span>
+    </span>
   </label>
 
   <div id="menu" class="menu">
     <button id="play-test" class="primary" type="button">▶ Play the test level</button>
     <button id="play-showcase" class="secondary" type="button">Try the new obstacles</button>
-    <span class="muted">A hand-made level on a 120 BPM metronome. Or drop a song above: Pulse analyses it
-      and builds a level on its kicks and snares, proven beatable before you play it.</span>
   </div>
+
+  <div id="progress" hidden></div>
+  <p id="error" class="error" hidden></p>
 
   <section id="library" class="library" hidden>
     <div class="library-head">
@@ -68,15 +95,21 @@ app.innerHTML = `
     <ul id="song-list" class="song-list"></ul>
   </section>
 
-  <div id="progress" hidden></div>
-  <p id="error" class="error" hidden></p>
+  <ul class="features menu-only">
+    <li><span class="feat-icon" style="--c: #7aa2ff">≋</span><strong>Listens</strong>
+      <span>FFT, onset detection, beat tracking and instrument layers, all written from scratch.</span></li>
+    <li><span class="feat-icon" style="--c: #ff7ab8">▲</span><strong>Builds</strong>
+      <span>Spikes on the kicks and snares; pads, orbs and pits from the bass, guitar and voice.</span></li>
+    <li><span class="feat-icon" style="--c: #7affc4">✓</span><strong>Proves</strong>
+      <span>Every level is checked beatable with the game's own physics before you see it.</span></li>
+  </ul>
 
   <section id="game" class="game" hidden></section>
 
   <section id="debug" hidden>
     <div class="view-switch">
-      <span class="muted">Analysis view</span>
-      <button id="to-game" class="secondary" type="button">▶ Back to the game (D)</button>
+      <span class="eyebrow">Analysis view</span>
+      <button id="to-game" class="secondary" type="button">▶ Back to the game <kbd>D</kbd></button>
     </div>
     <div class="transport">
       <button id="play" class="play" type="button" aria-label="Play">▶</button>
@@ -117,7 +150,13 @@ app.innerHTML = `
     <p class="hint">Space: play/pause · ←/→: ±5 s · wheel on plot: zoom · click plot, strip or a section: seek ·
       drop another file to replace. Beat clicks start on; tick a band's “clicks” to hear its onsets.</p>
   </section>
+
+  <footer class="foot menu-only">
+    Everything is built from scratch in TypeScript: FFT, onset detection, beat tracking, a deterministic
+    240 Hz physics engine and a level verifier. Your songs never leave this browser.
+  </footer>
 `
+document.body.dataset.mode = 'menu'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const progress = new ProgressBar($('progress'))
@@ -191,6 +230,8 @@ function setMode(next: Mode): void {
     updatePlayButton()
   }
   mode = next
+  // CSS shows or hides the menu-only parts (hero, features) and pauses menu animations in play.
+  document.body.dataset.mode = next
   $('menu').hidden = next !== 'menu'
   $('game').hidden = next !== 'game'
   $('debug').hidden = next !== 'debug'
@@ -244,11 +285,17 @@ async function refreshLibrary(): Promise<void> {
     const li = document.createElement('li')
     li.className = 'song'
     const best = bestFor(m, m.seed)
+    // A per-song hue from its hash, so each card has its own colour (and keeps it).
+    li.style.setProperty('--hue', String(Math.round((parseInt(m.id.slice(0, 4), 16) / 0xffff) * 360)))
+    const pct = Math.round(best * 100)
     li.innerHTML = `
-      <button type="button" class="song-play" title="Play">▶</button>
+      <button type="button" class="song-play" title="Play" aria-label="Play">
+        <span class="song-bpm">${m.bpm.toFixed(0)}</span><span class="song-bpm-unit">BPM</span><span class="song-play-icon">▶</span>
+      </button>
       <div class="song-info">
         <div class="song-title"></div>
-        <div class="muted song-meta">${m.bpm.toFixed(0)} BPM · ${formatTime(m.duration)} · best ${Math.round(best * 100)}% · ${m.attempts} attempt${m.attempts === 1 ? '' : 's'} · ${timeAgo(m.lastPlayed)}</div>
+        <div class="muted song-meta">${formatTime(m.duration)} · ${m.attempts} attempt${m.attempts === 1 ? '' : 's'} · ${timeAgo(m.lastPlayed)}</div>
+        <div class="song-best" title="Best: ${pct}%"><div class="song-best-bar"><i style="width: ${pct}%"></i></div><span>${pct === 100 ? '★ 100%' : `best ${pct}%`}</span></div>
       </div>
       <button type="button" class="song-delete" title="Remove from library" aria-label="Remove from library">✕</button>`
     li.querySelector('.song-title')!.textContent = m.name
@@ -307,6 +354,7 @@ $('play-showcase').addEventListener('click', () => {
   setMode('game')
 })
 $('to-game').addEventListener('click', () => setMode('game'))
+$('to-menu').addEventListener('click', () => setMode('menu'))
 
 setupDropzone($('dropzone'), $<HTMLInputElement>('file-input'), (file) => void loadFile(file, file.name))
 
